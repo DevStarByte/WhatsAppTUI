@@ -1,133 +1,100 @@
-# WhatsApp TUI 0.3.4
+# WhatsApp TUI
 
-WhatsApp in your terminal — no browser, no Electron, no bloat.
+WhatsApp in your terminal: read and send messages and view images without a browser, Electron or the phone app.
 
-![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)
-![License](https://img.shields.io/badge/License-MIT-green)
-![Platform](https://img.shields.io/badge/Platform-Linux-FCC624?logo=linux&logoColor=black)
-![Release](https://img.shields.io/badge/Release-Alpha-orange)
+Built with Go, [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [whatsmeow](https://github.com/tulir/whatsmeow). It links as a device through WhatsApp's multi-device API, so your phone doesn't need to stay online. This is an alpha: core messaging and images work, but expect rough edges. Bug reports are welcome.
 
-> **Alpha release** — core messaging and image viewing work, but expect rough edges. Bug reports and feedback are welcome.
+## Features
 
-## What is this?
+- **Three panels.** Chat list on the left, messages on the right, input at the bottom. `Tab` switches between them.
+- **Chat order.** Chats are sorted like on your phone: pinned chats (📌) first, the most recently pinned on top, then all others by their latest activity. Pinning or unpinning on your phone updates the list live.
+- **Search.** `/` or `Ctrl+F` filters chats by name or number.
+- **Message yourself.** The list always has a chat with your own number, shown as "*Your name* (You)", for notes and links. Search for `you` to find it.
+- **Deleted messages.** Messages the sender deletes stay in the history, shown in red with a `deleted` tag. If the original never arrived, a red "This message was deleted" placeholder is shown instead.
+- **Edited messages.** They show their current text with an `edited` tag. Press `e` in the message panel to show every earlier version above it.
+- **Images.** Received images download by themselves and show inline, drawn with `chafa` if it's installed and with colored half blocks if not. Works in any true-color terminal.
 
-A full WhatsApp client that runs entirely in your terminal. Read and send messages, view images — all without opening the official app or WhatsApp Web. Uses the official WhatsApp Multi-Device API, so your phone doesn't need to be online.
+## Install
 
-## Installation
+### Arch Linux
 
-### Quick install (automatic)
+WhatsApp TUI is in the signed `[devstarbyte]` pacman repo. Add it to `/etc/pacman.conf`:
 
-```bash
-git clone https://github.com/DevStarByte/WhatsAppTUI.git
-cd WhatsAppTUI
-./run.sh --install arch    # or debian, fedora, opensuse
+```ini
+[devstarbyte]
+SigLevel = Required
+Server = https://raw.githubusercontent.com/DevStarByte/arch-repo/master/$arch
+```
+
+trust its signing key once:
+
+```sh
+curl -sL https://raw.githubusercontent.com/DevStarByte/arch-repo/master/devstarbyte.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key 2F59DCCF36A08B6C4BB5556DF8E225736ED216F0
+```
+
+then install it:
+
+```sh
+sudo pacman -Sy whatsapp-tui
+```
+
+pacman keeps it up to date with `sudo pacman -Syu`. Optionally install `chafa` for sharper images.
+
+### First launch
+
+A QR code appears in the terminal. On your phone, open WhatsApp, go to **Linked Devices → Link a Device** and scan it. The app connects and loads your chat history; from then on it connects by itself.
+
+## Build and run
+
+You need Go 1.26+ and gcc (for SQLite); `chafa` is optional. `run.sh` installs them for your distro, builds and starts the app:
+
+```sh
+./run.sh --install arch   # or debian, fedora, opensuse
 ./run.sh
 ```
 
-This installs all dependencies for your distro and builds + runs the app.
+Or by hand:
 
-### Manual install
-
-#### Prerequisites
-
-| Package | Why |
-|---------|-----|
-| `go` (1.26+) | To build |
-| `gcc` | Required for SQLite |
-| `chafa` | Display images in the terminal |
-
-```bash
-# Ubuntu / Debian
-sudo apt install golang gcc chafa
-
-# Arch
-sudo pacman -S go gcc chafa
-
-# Fedora
-sudo dnf install golang gcc chafa
-```
-
-#### Build & Run
-
-```bash
-git clone https://github.com/DevStarByte/WhatsAppTUI.git
-cd WhatsAppTUI
-go build -o whatsapp-tui .
+```sh
+go build -o whatsapp-tui ./cmd/whatsapp-tui
 ./whatsapp-tui
+go test ./...
 ```
 
-## Setup
-
-On first launch a QR code will appear in your terminal:
-
-1. Open WhatsApp on your phone
-2. Go to **Linked Devices** → **Link a Device**
-3. Scan the QR code
-4. Done — the app connects and loads your chat history
-
-From the second launch onwards it connects automatically.
-
-## Usage
-
-The app has three panels: **Chat list** (left), **Messages** (right) and **Input** (bottom). Press `Tab` to switch between them.
-
-### Navigation
-
-| Key | Action |
-|-----|--------|
-| `Tab` | Switch between panels |
-| `j` / `↓` | Move down |
-| `k` / `↑` | Move up |
-| `Enter` | Open chat |
-| `/` or `Ctrl+F` | Search chats by name or number (`Enter` opens, `Tab` keeps the filter, `Esc` clears it) |
-| `g` | Jump to top |
-| `G` | Jump to bottom |
-| `PgUp` / `PgDn` | Scroll a page (also `Ctrl+U` / `Ctrl+D` in the message panel) |
-| `e` | Show / hide the edit history of edited messages (message panel) |
-| Mouse wheel | Scroll messages or move through the chat list |
-| `Esc` | Go back |
-| `q` | Quit |
-
-### Writing messages
-
-| Key | Action |
-|-----|--------|
-| `Enter` | Send message |
-| `Ctrl+W` | Delete last word |
-| `Ctrl+U` | Delete to start of line |
-| `Ctrl+K` | Delete to end of line |
-| `Ctrl+A` / `Ctrl+E` | Move cursor to start / end |
-
-## Chat order
-
-Chats are sorted like on your phone: pinned chats (📌) first, most recently pinned on top, then all other chats by their latest activity. Pinning or unpinning a chat on your phone updates the list live.
-
-## Message yourself
-
-The chat list always contains a chat with your own number, shown as "*Your name* (You)". Use it like WhatsApp's "Message yourself" chat for notes and links. Search for `you` to find it quickly.
-
-## Deleted and edited messages
-
-Messages deleted by the sender are **kept** in the history and shown in red with a `deleted` tag. If the original content was never received, a red "This message was deleted" placeholder is shown instead.
-
-Edited messages show their current text with an `edited` tag. Press `e` in the message panel to show all previous versions above the current one. Edit history is stored in `messages.db`.
-
-## Images
-
-Received images are automatically downloaded and displayed inline using `chafa` with symbol/braille characters. Works in any terminal that supports true color.
-
-## Files
-
-Everything is stored locally in the project directory:
+The app keeps its files in the folder it's started from (the project folder with `run.sh`, `~/.local/share/whatsapp-tui/` with the pacman package):
 
 | File | Contents |
-|------|----------|
+| --- | --- |
 | `whatsapp.db` | Login session |
-| `messages.db` | Chat history |
+| `messages.db` | Chat history and edit history |
 | `media_cache/` | Downloaded images |
+| `.log` | Debug log |
 
-To log out: delete `whatsapp.db` and restart.
+To log out, run `./run.sh --logout` or delete `whatsapp.db`, then start the app again.
+
+Releases: push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The release workflow runs the tests, publishes a GitHub release and updates `whatsapp-tui` in the `[devstarbyte]` repo. Tags with a `-` (`v0.2.0-beta.1`) become pre-releases and skip pacman. The PKGBUILD lives in `packaging/arch-repo/whatsapp-tui/`: edit it here, not in arch-repo.
+
+## Controls
+
+| Input | Action |
+| --- | --- |
+| Tab | Switch between panels |
+| j / ↓, k / ↑ | Move down / up |
+| Enter | Open a chat, or send the message in the input |
+| / or Ctrl + F | Search chats (Enter opens, Tab keeps the filter, Esc clears it) |
+| g / G | Jump to top / bottom |
+| PgUp / PgDn | Scroll a page (also Ctrl + U / Ctrl + D in the message panel) |
+| e | Show / hide the edit history of edited messages (message panel) |
+| Mouse wheel | Scroll messages or move through the chat list |
+| Ctrl + W | Delete the last word (input) |
+| Ctrl + U / Ctrl + K | Delete to the start / end of the line (input) |
+| Ctrl + A / Ctrl + E | Move the cursor to the start / end (input) |
+| Esc | Go back |
+| q | Quit |
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Not affiliated with WhatsApp or Meta.
+Copyright (c) 2026 StarGames2025
+
+WhatsApp TUI is open source under the [MIT License](LICENSE). It is not affiliated with WhatsApp or Meta.

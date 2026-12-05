@@ -1,0 +1,103 @@
+# Tests, GitHub release and the [devstarbyte] pacman repo.
+#
+#   git tag v0.4.0 && git push origin v0.4.0              -> release + pacman repo update
+#   git tag v0.4.0-beta.1 && git push origin v0.4.0-beta.1 -> pre-release only (no pacman package)
+#
+# Only version tags start it; plain pushes to master run nothing. Failing tests stop the release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pre=""
+          [[ "$GITHUB_REF_NAME" == *-* ]] && pre="--prerelease"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "WhatsApp TUI $GITHUB_REF_NAME" --generate-notes $pre
+
+  # Hand the release to the [devstarbyte] pacman repo (DevStarByte/arch-repo). The PKGBUILD lives here in
+  # packaging/arch-repo/; this copies it into arch-repo's pkgs/ with pkgver set and pushes. That push starts
+  # arch-repo's "Build packages" workflow, which builds from the tag, signs and publishes it.
+  # A version arch-repo already has (or a newer one) is left alone (re-runs, old tags).
+  # Needs the secret ARCH_REPO_TOKEN: a fine-grained token with "Contents: read and write" on
+  # DevStarByte/arch-repo. Without it the job only warns; the GitHub release is out either way.
+  arch-repo:
+    needs: release
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    # Arch for vercmp, pacman's own version compare
+    container: archlinux:base
+    env:
+      ARCH_REPO_TOKEN: ${{ secrets.ARCH_REPO_TOKEN }}
+      PKGVER: ${{ github.ref_name }}
+    steps:
+      - name: Install git
+        run: pacman -Syu --noconfirm --needed git
+
+      - uses: actions/checkout@v4
+        with:
+          path: whatsapp-tui
+
+      - name: Check out arch-repo
+        id: checkout
+        run: |
+          if [ -z "$ARCH_REPO_TOKEN" ]; then
+            echo "::warning::No ARCH_REPO_TOKEN secret: the [devstarbyte] pacman repo was not updated to $PKGVER"
+            exit 0
+          fi
+          git clone "https://x-access-token:$ARCH_REPO_TOKEN@github.com/DevStarByte/arch-repo.git" arch-repo
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
+      - name: Update the PKGBUILD
+        if: steps.checkout.outputs.ok == 'true'
+        run: |
+          PKGVER="${PKGVER#v}"
+          dest=arch-repo/pkgs/whatsapp-tui/PKGBUILD
+          if [ -f "$dest" ]; then
+            current=$(sed -n 's/^pkgver=\([^ #]*\).*/\1/p' "$dest")
+            if [ "$(vercmp "$current" "$PKGVER")" -ge 0 ]; then
+              echo "arch-repo has $current, not older than $PKGVER; left alone"
+              exit 0
+            fi
+          fi
+          mkdir -p "$(dirname "$dest")"
+          sed -e "s/^pkgver=.*/pkgver=$PKGVER/" -e "s/^pkgrel=.*/pkgrel=1/" \
+            whatsapp-tui/packaging/arch-repo/whatsapp-tui/PKGBUILD > "$dest"
+          echo "CHANGED=1" >> "$GITHUB_ENV"
+
+      - name: Push to arch-repo
+        if: steps.checkout.outputs.ok == 'true' && env.CHANGED != ''
+        working-directory: arch-repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add pkgs
+          git commit -m "WhatsAppTUI $GITHUB_REF_NAME: whatsapp-tui"
+          # arch-repo may have moved on (its own build commits); retry on top of it
+          for i in 1 2 3; do
+            git push origin HEAD:master && exit 0
+            git pull --rebase origin master
+          done
+          exit 1
