@@ -1,5 +1,11 @@
 # WhatsApp TUI
 
+![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?style=flat-square&logo=go&logoColor=white)
+![Bubble Tea](https://img.shields.io/badge/TUI-Bubble%20Tea-FF5F87?style=flat-square)
+![whatsmeow](https://img.shields.io/badge/WhatsApp-whatsmeow-25D366?style=flat-square&logo=whatsapp&logoColor=white)
+![Status](https://img.shields.io/badge/status-alpha-orange?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
+
 WhatsApp in your terminal: read and send messages and view images without a browser, Electron or the phone app.
 
 Built with Go, [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [whatsmeow](https://github.com/tulir/whatsmeow). It links as a device through WhatsApp's multi-device API, so your phone doesn't need to stay online. This is an alpha: core messaging and images work, but expect rough edges. Bug reports are welcome.
