@@ -15,7 +15,14 @@ var (
 	clrHeaderBg = lipgloss.Color("#202C33")
 	clrUnread   = lipgloss.Color("#00A884")
 	clrDeleted  = lipgloss.Color("#F15C6D")
+	clrSelBg    = lipgloss.Color("#2A3942")
+	clrDateBg   = lipgloss.Color("#182229")
 )
+
+// senderColors tint group members' names, like WhatsApp does.
+var senderColors = []lipgloss.Color{
+	"#53BDEB", "#FF8F6B", "#A5B337", "#E26AB6", "#FFD279", "#7F66FF", "#25D366", "#FC9775",
+}
 
 // ── Lipgloss styles ───────────────────────────────────────────────────────────
 
@@ -29,26 +36,16 @@ var (
 		BorderForeground(clrBorder)
 
 	sHeader = lipgloss.NewStyle().
-		Bold(true).
 		Background(clrHeaderBg).
-		Foreground(clrGreen).
-		PaddingLeft(1).
-		PaddingRight(1)
-
-	sChatSel = lipgloss.NewStyle().
-			Bold(true).
-			Foreground(lipgloss.Color("#000000")).
-			Background(clrGreen).
-			PaddingLeft(1).
-			PaddingRight(1)
-
-	sChatNorm = lipgloss.NewStyle().
-			Foreground(clrText).
-			PaddingLeft(1).
-			PaddingRight(1)
+		Foreground(clrMuted)
 
 	sUnread = lipgloss.NewStyle().
-		Foreground(clrUnread).
+		Foreground(lipgloss.Color("#111B21")).
+		Background(clrUnread).
+		Bold(true)
+
+	sKey = lipgloss.NewStyle().
+		Foreground(clrText).
 		Bold(true)
 
 	sSender = lipgloss.NewStyle().
@@ -71,7 +68,6 @@ var (
 			PaddingRight(1)
 
 	sStatus = lipgloss.NewStyle().
-		Background(clrHeaderBg).
 		Foreground(clrMuted)
 
 	sMuted = lipgloss.NewStyle().
@@ -86,6 +82,7 @@ var (
 
 	sDateBadge = lipgloss.NewStyle().
 			Foreground(clrMuted).
+			Background(clrDateBg).
 			Bold(true)
 
 	sDeletedTag = lipgloss.NewStyle().

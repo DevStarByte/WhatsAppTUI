@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -48,8 +49,7 @@ func (m Model) View() string {
 	}
 	l := m.layout()
 
-	header := sHeader.Width(m.width - 2).
-		Render("WhatsApp TUI    Tab: switch panels    /: search chats    q: quit")
+	header := m.renderHeader()
 
 	chatBorder := sIdle
 	if m.focus == focusChatList || m.focus == focusSearch {
@@ -80,6 +80,27 @@ func (m Model) View() string {
 	top := lipgloss.Height(header) + 4
 	left := l.chatInner + 4
 	return withSixels(view, sixels, top, left)
+}
+
+// renderHeader is the top bar: app name on the left, connection on the right.
+// Every piece carries the bar's background, as inner resets would clear it.
+func (m Model) renderHeader() string {
+	left := sHeader.Foreground(clrGreen).Bold(true).Render(" ◉ WhatsApp")
+	right := sHeader.Foreground(clrGreen).Render("● online ")
+	if !m.state.Connected() {
+		right = sHeader.Foreground(clrDeleted).Render("● offline ")
+	}
+	gap := max(0, m.width-lipgloss.Width(left)-lipgloss.Width(right))
+	return left + sHeader.Render(strings.Repeat(" ", gap)) + right
+}
+
+// keyHints renders key/description pairs as "key desc · key desc".
+func keyHints(pairs ...string) string {
+	var parts []string
+	for i := 0; i+1 < len(pairs); i += 2 {
+		parts = append(parts, sKey.Render(pairs[i])+" "+sTime.Render(pairs[i+1]))
+	}
+	return strings.Join(parts, sDivider.Render(" · "))
 }
 
 // sixelOverlay is a sixel image at a row and column of the message pane.
@@ -126,21 +147,7 @@ func (m Model) renderChatList(l layout) string {
 
 	end := min(m.chatScroll+l.chatRows, len(m.chats))
 	for i := m.chatScroll; i < end; i++ {
-		c := m.chats[i]
-		badge := ""
-		if c.Unread > 0 {
-			badge = " " + sUnread.Render(fmt.Sprintf("(%d)", c.Unread))
-		}
-		pin := ""
-		if c.Pinned() {
-			pin = "📌 "
-		}
-		row := pin + truncateStr(displayName(c), w-2-lipgloss.Width(pin)-lipgloss.Width(badge)) + badge
-		if i == m.selectedChat {
-			lines = append(lines, sChatSel.Width(w).Render(row))
-		} else {
-			lines = append(lines, sChatNorm.Width(w).Render(row))
-		}
+		lines = append(lines, renderChatRow(m.chats[i], w, i == m.selectedChat))
 	}
 
 	switch {
@@ -152,6 +159,50 @@ func (m Model) renderChatList(l layout) string {
 	}
 
 	return clampContent(strings.Join(lines, "\n"), w)
+}
+
+// renderChatRow is one chat list line: "▌ 📌 Name    3  15:04". Each piece
+// carries the row background, as inner resets would clear it.
+func renderChatRow(c apptypes.ChatItem, w int, selected bool) string {
+	var bg lipgloss.TerminalColor = lipgloss.NoColor{}
+	bar, name := " ", lipgloss.NewStyle().Foreground(clrText)
+	if selected {
+		bg, bar = clrSelBg, sAccent.Background(clrSelBg).Render("▌")
+		name = name.Bold(true)
+	}
+	fill := lipgloss.NewStyle().Background(bg)
+	name = name.Background(bg)
+
+	right := ""
+	if c.Unread > 0 {
+		right = sUnread.Render(fmt.Sprintf(" %d ", c.Unread)) + fill.Render(" ")
+	}
+	if !c.LastTime.IsZero() {
+		right += sTime.Background(bg).Render(chatTime(c.LastTime))
+	}
+	pin := ""
+	if c.Pinned() {
+		pin = "📌 "
+	}
+	right += fill.Render(" ")
+	label := truncateStr(pin+displayName(c), max(1, w-3-lipgloss.Width(right)))
+	gap := max(1, w-2-lipgloss.Width(label)-lipgloss.Width(right))
+	return bar + fill.Render(" ") + name.Render(label) + fill.Render(strings.Repeat(" ", gap)) + right
+}
+
+// chatTime is the time for today's chats, the weekday within a week and the
+// date otherwise.
+func chatTime(t time.Time) string {
+	now := time.Now()
+	switch {
+	case t.Format("2006-01-02") == now.Format("2006-01-02"):
+		return t.Format("15:04")
+	case now.Sub(t) < 6*24*time.Hour:
+		return t.Format("Mon")
+	case t.Year() == now.Year():
+		return t.Format("Jan 2")
+	}
+	return t.Format("02.01.06")
 }
 
 // renderChatTitle shows the search bar while searching or filtering, and the
@@ -259,9 +310,10 @@ func (m Model) messageLines(key string, w int) ([]string, []imagePlacement) {
 		// Date separator whenever the day changes.
 		if dateStr := msg.Timestamp.Format("Jan 2, 2006"); dateStr != lastDate {
 			lastDate = dateStr
-			label := sDateBadge.Render("── " + dateStr + " ──")
-			pad := max(0, (w-lipgloss.Width(label))/2)
-			lines = append(lines, strings.Repeat(" ", pad)+label, "")
+			label := sDateBadge.Render(" " + dateStr + " ")
+			side := max(0, (w-lipgloss.Width(label))/2-1)
+			rule := sDivider.Render(strings.Repeat("─", side))
+			lines = append(lines, rule+" "+label+" "+rule, "")
 		}
 		msgLines, img := m.formatMsg(msg, w)
 		if img != nil {
@@ -291,17 +343,19 @@ func (m Model) formatMsg(msg apptypes.Message, w int) ([]string, *imagePlacement
 	textW := max(1, w-6)
 
 	// Meta line: sender, time and state tags.
+	// Sender names only in groups: in a 1:1 chat the title already says who.
 	var meta string
-	if msg.FromMe {
-		meta = sTime.Render("You")
-	} else {
+	switch {
+	case msg.FromMe:
+		meta = sTime.Render("You") + "  "
+	case m.selectedKey() != "" && m.chats[m.selectedChat].IsGroup:
 		sender := msg.Sender
 		if name := m.state.ContactName(msg.SenderJID); name != "" {
 			sender = name
 		}
-		meta = sSender.Render(sender)
+		meta = senderStyle(sender).Render(sender) + "  "
 	}
-	meta += "  " + sTime.Render(msg.Timestamp.Format("15:04"))
+	meta += sTime.Render(msg.Timestamp.Format("15:04"))
 	if len(msg.Edits) > 0 {
 		meta += sTime.Render(" · edited")
 		if !m.showEdits {
@@ -318,7 +372,7 @@ func (m Model) formatMsg(msg apptypes.Message, w int) ([]string, *imagePlacement
 	if m.showEdits {
 		for _, v := range msg.Edits {
 			body = append(body, sEditLabel.Render("✎ "+formatVersionTime(v.Timestamp, msg.Timestamp)))
-			for _, l := range wordWrap(v.Content, textW) {
+			for _, l := range blockWrap(v.Content, textW) {
 				body = append(body, sEditOld.Render(l))
 			}
 		}
@@ -350,7 +404,7 @@ func (m Model) formatMsg(msg apptypes.Message, w int) ([]string, *imagePlacement
 		body = append(body, blk.lines...)
 	}
 	if content != "" {
-		for _, l := range wordWrap(content, textW) {
+		for _, l := range blockWrap(content, textW) {
 			body = append(body, bubble.Render(l))
 		}
 	}
@@ -374,6 +428,27 @@ func (m Model) formatMsg(msg apptypes.Message, w int) ([]string, *imagePlacement
 	return lines, img
 }
 
+// blockWrap word-wraps text and pads all lines to the longest one, so a
+// message renders as a solid bubble instead of ragged strips.
+func blockWrap(text string, w int) []string {
+	lines := wordWrap(text, w)
+	longest := 0
+	for _, l := range lines {
+		longest = max(longest, lipgloss.Width(l))
+	}
+	for i, l := range lines {
+		lines[i] = l + strings.Repeat(" ", longest-lipgloss.Width(l))
+	}
+	return lines
+}
+
+// senderStyle gives each sender a stable colour.
+func senderStyle(name string) lipgloss.Style {
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return sSender.Foreground(senderColors[h.Sum32()%uint32(len(senderColors))])
+}
+
 // formatVersionTime shows only the time if the version is from the same day
 // as the original message, otherwise also the date.
 func formatVersionTime(t, original time.Time) string {
@@ -388,11 +463,11 @@ func formatVersionTime(t, original time.Time) string {
 func (m Model) renderInput(totalW int) string {
 	active := m.focus == focusInput
 	r := []rune(m.inputText)
-	hint := sTime.Render("[Enter] send  [Esc] back  [Ctrl+W] del-word  [Tab] switch")
-	prefix := sAccent.Render("> ")
+	hint := keyHints("Enter", "send", "Esc", "back", "Tab", "switch") + " "
+	prefix := sAccent.Bold(true).Render("❯ ")
 
 	// Space for the typed text (inside the border, minus prefix and hint).
-	innerW := max(1, totalW-lipgloss.Width(hint)-lipgloss.Width(prefix)-4)
+	innerW := max(1, totalW-lipgloss.Width(hint)-lipgloss.Width(prefix)-2)
 
 	var display string
 	switch {
@@ -409,7 +484,7 @@ func (m Model) renderInput(totalW int) string {
 			display = string(sub) + cursor.Render(" ")
 		}
 	case m.inputText == "":
-		display = sMuted.Render("Tab to focus · select a chat first")
+		display = sMuted.Render("Type a message…")
 	default:
 		display = truncateStr(m.inputText, innerW)
 	}
@@ -420,34 +495,29 @@ func (m Model) renderInput(totalW int) string {
 	if active {
 		border = sActive
 	}
-	return border.Width(totalW - 4).Height(1).Render(content)
+	return border.Width(totalW - 2).Height(1).Render(content)
 }
 
 // ── Status bar rendering ──────────────────────────────────────────────────────
 
 func (m Model) renderStatus() string {
-	conn := sAccent.Render("● Connected")
-	if !m.state.Connected() {
-		conn = sDeletedTag.Render("● Disconnected")
-	}
-
 	var syncStatus string
 	switch {
 	case m.syncDone:
-		syncStatus = "   " + sAccent.Render("Synced ✓")
+		syncStatus = sAccent.Render(" ✓ synced")
 	case m.syncCount > 0:
-		syncStatus = "   " + sTime.Render(fmt.Sprintf("Syncing… (%d)", m.syncCount))
+		syncStatus = sTime.Render(fmt.Sprintf(" syncing… %d", m.syncCount))
 	default:
-		syncStatus = "   " + sTime.Render("Syncing…")
+		syncStatus = sTime.Render(" syncing…")
 	}
 
 	flash := ""
 	if m.statusMsg != "" && time.Since(m.statusTime) < 4*time.Second {
-		flash = "   " + lipgloss.NewStyle().Foreground(clrText).Render(m.statusMsg)
+		flash = "  " + lipgloss.NewStyle().Foreground(clrText).Render(m.statusMsg)
 	}
-	keys := sTime.Render("  j/k navigate · / search · g/G top/bottom · e edits · i type · q quit")
+	keys := keyHints("j/k", "move", "/", "search", "g/G", "top/end", "e", "edits", "i", "type", "q", "quit")
 	if m.focus == focusSearch {
-		keys = sTime.Render("  type to filter · ↑/↓ select · Enter open · Tab keep filter · Esc clear")
+		keys = keyHints("type", "filter", "↑/↓", "select", "Enter", "open", "Tab", "keep", "Esc", "clear")
 	}
-	return sStatus.Width(m.width).MaxHeight(1).Render(conn + syncStatus + flash + keys)
+	return sStatus.Width(m.width).MaxHeight(1).Render(syncStatus + flash + "   " + keys)
 }
