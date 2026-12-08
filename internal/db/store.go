@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"time"
@@ -60,6 +61,9 @@ var migrations = []struct{ table, column, def string }{
 	{"messages", "deleted_at", "INTEGER NOT NULL DEFAULT 0"},
 	{"messages", "edited_at", "INTEGER NOT NULL DEFAULT 0"},
 	{"chats", "pinned_at", "INTEGER NOT NULL DEFAULT 0"},
+	{"messages", "quote", "TEXT NOT NULL DEFAULT ''"},
+	// JSON object; '' = none known yet, so a re-delivered copy never clears them.
+	{"messages", "reactions", "TEXT NOT NULL DEFAULT ''"},
 }
 
 // NewStore opens (or creates) the message database and returns a Store.
@@ -212,19 +216,22 @@ func (s *Store) PersistMessage(chatJID string, msg types.Message) {
 		return
 	}
 	s.exec("persist message",
-		`INSERT INTO messages(id, chat_jid, sender_jid, sender_name, content, timestamp, from_me, image_path, deleted, deleted_at, edited_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?)
+		`INSERT INTO messages(id, chat_jid, sender_jid, sender_name, content, timestamp, from_me, image_path, deleted, deleted_at, edited_at, quote, reactions)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(id, chat_jid) DO UPDATE SET
 		   timestamp   = CASE WHEN content = '' AND excluded.content != '' THEN excluded.timestamp ELSE timestamp END,
 		   content     = CASE WHEN edited_at = 0 AND excluded.content != '' THEN excluded.content ELSE content END,
 		   image_path  = CASE WHEN excluded.image_path  != '' THEN excluded.image_path  ELSE image_path  END,
 		   sender_name = CASE WHEN excluded.sender_name != '' THEN excluded.sender_name ELSE sender_name END,
 		   sender_jid  = CASE WHEN excluded.sender_jid  != '' THEN excluded.sender_jid  ELSE sender_jid  END,
+		   quote       = CASE WHEN excluded.quote       != '' THEN excluded.quote       ELSE quote       END,
+		   reactions   = CASE WHEN excluded.reactions   != '' THEN excluded.reactions   ELSE reactions   END,
 		   deleted     = MAX(deleted, excluded.deleted),
 		   deleted_at  = CASE WHEN deleted_at = 0 THEN excluded.deleted_at ELSE deleted_at END`,
 		msg.ID, chatJID, jidString(msg.SenderJID), msg.Sender, msg.Content,
 		msg.Timestamp.Unix(), boolInt(msg.FromMe), msg.ImagePath,
 		boolInt(msg.Deleted), unixOrZero(msg.DeletedAt), unixOrZero(msg.EditedAt),
+		msg.Quote, reactionsJSON(msg.Reactions),
 	)
 }
 
@@ -245,11 +252,12 @@ func (s *Store) MoveChat(from, to string, msgs []types.Message) {
 
 	for _, m := range msgs {
 		if _, err = tx.Exec(
-			`INSERT OR REPLACE INTO messages(id, chat_jid, sender_jid, sender_name, content, timestamp, from_me, image_path, deleted, deleted_at, edited_at)
-			 VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			`INSERT OR REPLACE INTO messages(id, chat_jid, sender_jid, sender_name, content, timestamp, from_me, image_path, deleted, deleted_at, edited_at, quote, reactions)
+			 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			m.ID, to, jidString(m.SenderJID), m.Sender, m.Content,
 			m.Timestamp.Unix(), boolInt(m.FromMe), m.ImagePath,
 			boolInt(m.Deleted), unixOrZero(m.DeletedAt), unixOrZero(m.EditedAt),
+			m.Quote, reactionsJSON(m.Reactions),
 		); err != nil {
 			s.logger.Error("Failed to move message: " + err.Error())
 			return
@@ -335,7 +343,7 @@ func (s *Store) LoadAllMessages() map[string][]types.Message {
 	edits := s.loadAllEdits()
 
 	rows, err := s.db.Query(
-		`SELECT id, chat_jid, sender_jid, sender_name, content, timestamp, from_me, image_path, deleted, deleted_at, edited_at
+		`SELECT id, chat_jid, sender_jid, sender_name, content, timestamp, from_me, image_path, deleted, deleted_at, edited_at, quote, reactions
 		 FROM messages ORDER BY timestamp ASC`,
 	)
 	if err != nil {
@@ -348,11 +356,11 @@ func (s *Store) LoadAllMessages() map[string][]types.Message {
 	count := 0
 	for rows.Next() {
 		var m types.Message
-		var chatJID, senderJID string
+		var chatJID, senderJID, reactions string
 		var ts, deletedAt, editedAt int64
 		var fromMe, deleted int
 		if err := rows.Scan(&m.ID, &chatJID, &senderJID, &m.Sender, &m.Content, &ts,
-			&fromMe, &m.ImagePath, &deleted, &deletedAt, &editedAt); err != nil {
+			&fromMe, &m.ImagePath, &deleted, &deletedAt, &editedAt, &m.Quote, &reactions); err != nil {
 			continue
 		}
 		m.SenderJID, _ = watypes.ParseJID(senderJID)
@@ -362,6 +370,9 @@ func (s *Store) LoadAllMessages() map[string][]types.Message {
 		m.DeletedAt = fromUnix(deletedAt)
 		m.EditedAt = fromUnix(editedAt)
 		m.Edits = edits[editKey{chatJID, m.ID}]
+		if reactions != "" {
+			json.Unmarshal([]byte(reactions), &m.Reactions) //nolint:errcheck // a broken value just shows no reactions
+		}
 		result[chatJID] = append(result[chatJID], m)
 		count++
 	}
@@ -434,6 +445,15 @@ func fromUnix(ts int64) time.Time {
 		return time.Time{}
 	}
 	return time.Unix(ts, 0)
+}
+
+// reactionsJSON encodes reactions; nil (never seen any) becomes "".
+func reactionsJSON(r map[string]string) string {
+	if r == nil {
+		return ""
+	}
+	b, _ := json.Marshal(r)
+	return string(b)
 }
 
 func jidString(j watypes.JID) string {

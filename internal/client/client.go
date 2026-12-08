@@ -144,14 +144,22 @@ func initialChatName(s *state.AppState, chatJID types.JID, evt *events.Message) 
 	return ""
 }
 
-// applyProtocolMessage handles edits and revokes. It reports whether evt was
-// a protocol message (which never shows up as a message of its own).
+// applyProtocolMessage handles edits, revokes and reactions. It reports
+// whether evt was one of them (which never show up as a message of their own).
 func applyProtocolMessage(s *state.AppState, evt *events.Message) bool {
+	key := evt.Info.Chat.String()
+	if rm := unwrapMessage(evt.Message).GetReactionMessage(); rm != nil {
+		who := "me"
+		if !evt.Info.IsFromMe {
+			who = evt.Info.Sender.ToNonAD().String()
+		}
+		s.SetReaction(key, rm.GetKey().GetID(), who, rm.GetText())
+		return true
+	}
 	pm := unwrapMessage(evt.Message).GetProtocolMessage()
 	if pm == nil {
 		return false
 	}
-	key := evt.Info.Chat.String()
 	target := pm.GetKey().GetID()
 	switch pm.GetType() {
 	case waE2E.ProtocolMessage_REVOKE:
@@ -199,6 +207,7 @@ func storeMessage(s *state.AppState, evt *events.Message) (*apptypes.Message, bo
 	if msg == nil {
 		return nil, false
 	}
+	msg.Quote = quoteOf(s, evt)
 	key := evt.Info.Chat.String()
 	stored, isNew := s.AddMessage(key, *msg)
 	if stored.ImagePath == "" {
@@ -374,5 +383,16 @@ func handleHistoryMessage(s *state.AppState, chatJID types.JID, wmi *waWeb.WebMe
 		return nil
 	}
 	msg, _ := storeMessage(s, evt)
+	// History carries reactions on the message instead of as messages.
+	for _, r := range wmi.GetReactions() {
+		who := "me"
+		if !r.GetKey().GetFromMe() {
+			who = firstNonEmpty(r.GetKey().GetParticipant(), r.GetKey().GetRemoteJID())
+			if jid, err := types.ParseJID(who); err == nil {
+				who = jid.ToNonAD().String()
+			}
+		}
+		s.SetReaction(key, evt.Info.ID, who, r.GetText())
+	}
 	return msg
 }

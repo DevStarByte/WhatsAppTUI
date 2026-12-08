@@ -43,6 +43,11 @@ type Model struct {
 	// Message panel state. msgScroll < 0 means "stick to the bottom".
 	msgScroll int
 	showEdits bool
+	selID     string // ID of the selected message, "" if none
+
+	// target is the message being replied or reacted to (nil if none).
+	target   *apptypes.Message
+	reacting bool
 
 	// Text input state.
 	inputText   string
@@ -209,6 +214,7 @@ func (m Model) setSearch(query string) Model {
 	m.selectedChat = 0
 	m.chatScroll = 0
 	m.msgScroll = -1
+	m.selID, m.target, m.reacting = "", nil, false
 	m.chats = filterChats(m.state.ChatList(), query)
 	return m
 }
@@ -239,8 +245,66 @@ func (m Model) selectChat(i int) Model {
 	}
 	m.selectedChat = i
 	m.msgScroll = -1
+	m.selID, m.target, m.reacting = "", nil, false
 	m.ensureChatVisible()
 	return m
+}
+
+// moveSelection selects the next (delta > 0) or previous message and scrolls
+// it into view. Moving down past the last message clears the selection and
+// follows new messages again; the first move up selects the last message.
+func (m Model) moveSelection(delta int) Model {
+	key := m.selectedKey()
+	msgs := m.state.Messages(key)
+	i := len(msgs)
+	for j, msg := range msgs {
+		if msg.ID == m.selID {
+			i = j
+		}
+	}
+	i = max(0, i+delta)
+	if i >= len(msgs) {
+		m.selID = ""
+		m.msgScroll = -1
+		return m
+	}
+	m.selID = msgs[i].ID
+
+	l := m.layout()
+	lines, _, starts := m.messageLines(key, l.msgInner)
+	start, end := starts[i], len(lines)
+	if i+1 < len(starts) {
+		end = starts[i+1]
+	}
+	maxOff := max(0, len(lines)-l.msgRows)
+	off := maxOff
+	if m.msgScroll >= 0 {
+		off = min(m.msgScroll, maxOff)
+	}
+	rows := l.msgRows - 1 // the last row may show "↓ more lines"
+	if start < off {
+		off = start
+	} else if end > off+rows {
+		off = min(start, end-rows)
+	}
+	m.msgScroll = off
+	if off >= maxOff {
+		m.msgScroll = -1
+	}
+	return m
+}
+
+// selected returns the selected message, or nil.
+func (m Model) selected() *apptypes.Message {
+	if m.selID == "" {
+		return nil
+	}
+	for _, msg := range m.state.Messages(m.selectedKey()) {
+		if msg.ID == m.selID {
+			return &msg
+		}
+	}
+	return nil
 }
 
 // ── Scrolling ─────────────────────────────────────────────────────────────────
@@ -376,14 +440,27 @@ func (m Model) keySearch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) keyMessages(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	page := m.layout().msgRows
 	switch k.String() {
-	case "q", "esc":
+	case "esc":
+		if m.selID != "" {
+			m.selID = ""
+		} else {
+			m.focus = focusChatList
+		}
+	case "q":
 		m.focus = focusChatList
 	case "tab", "i":
 		m.focus = focusInput
 	case "j", "down":
-		m = m.scrollMessages(1)
+		m = m.moveSelection(1)
 	case "k", "up":
-		m = m.scrollMessages(-1)
+		m = m.moveSelection(-1)
+	case "r", "+":
+		sel := m.selected()
+		if sel == nil {
+			return m.flash("Select a message with k/↑ first"), nil
+		}
+		m.target, m.reacting = sel, k.String() == "+"
+		m.focus = focusInput
 	case "pgdown", "ctrl+d", " ":
 		m = m.scrollMessages(page)
 	case "pgup", "ctrl+u":
@@ -392,6 +469,7 @@ func (m Model) keyMessages(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.msgScroll = 0
 	case "G", "end":
 		m.msgScroll = -1
+		m.selID = ""
 	case "e":
 		m.showEdits = !m.showEdits
 		if m.showEdits {
@@ -407,28 +485,17 @@ func (m Model) keyInput(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	r := []rune(m.inputText)
 	switch k.String() {
 	case "esc":
-		m.focus = focusMessages
+		if m.target != nil {
+			m.target, m.reacting = nil, false // cancel the reply or reaction
+		} else {
+			m.focus = focusMessages
+		}
 
 	case "tab":
 		m.focus = focusChatList
 
 	case "enter":
-		key := m.selectedKey()
-		if strings.TrimSpace(m.inputText) == "" || key == "" {
-			return m, nil
-		}
-		text := m.inputText
-		jid := m.chats[m.selectedChat].JID
-		s := m.state
-		m.inputText = ""
-		m.inputCursor = 0
-		m.msgScroll = -1
-		return m, func() tea.Msg {
-			if err := client.SendMessage(s, jid, text); err != nil {
-				return tuiError{err}
-			}
-			return tuiStatus("Sent ✓")
-		}
+		return m.submit()
 
 	case "pgup":
 		m = m.scrollMessages(-m.layout().msgRows)
@@ -478,6 +545,34 @@ func (m Model) keyInput(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// submit sends what is in the input: a reaction, a file (/file <path>), or a
+// text message, replying to the target if one is set.
+func (m Model) submit() (tea.Model, tea.Cmd) {
+	text, trimmed := m.inputText, strings.TrimSpace(m.inputText)
+	if m.selectedKey() == "" || trimmed == "" && !m.reacting {
+		return m, nil
+	}
+	jid := m.chats[m.selectedChat].JID
+	s, target, reacting := m.state, m.target, m.reacting
+	m.inputText, m.inputCursor = "", 0
+	m.selID, m.target, m.reacting = "", nil, false
+	done := func(err error, ok string) tea.Msg {
+		if err != nil {
+			return tuiError{err}
+		}
+		return tuiStatus(ok)
+	}
+
+	if reacting {
+		return m, func() tea.Msg { return done(client.SendReaction(s, jid, *target, trimmed), "Reacted ✓") }
+	}
+	m.msgScroll = -1
+	if path, ok := strings.CutPrefix(trimmed, "/file "); ok {
+		return m.flash("Uploading…"), func() tea.Msg { return done(client.SendFile(s, jid, path), "Sent ✓") }
+	}
+	return m, func() tea.Msg { return done(client.SendMessage(s, jid, text, target), "Sent ✓") }
 }
 
 func (m *Model) setInput(text string, cursor int) {

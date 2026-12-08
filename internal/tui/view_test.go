@@ -125,16 +125,52 @@ func TestScrollUpFromBottom(t *testing.T) {
 	}
 
 	m = press(m, "k")
-	if m.msgScroll != m.maxMsgScroll()-1 {
-		t.Fatalf("k at the bottom should scroll up by one line, got offset %d (max %d)", m.msgScroll, m.maxMsgScroll())
+	if m.selID != "49" || m.msgScroll != -1 {
+		t.Fatalf("k at the bottom should select the last message in place, got %q at %d", m.selID, m.msgScroll)
+	}
+	for range 30 {
+		m = press(m, "k")
+	}
+	if view := m.View(); m.selID != "19" || !strings.Contains(view, "message 19") || m.msgScroll < 0 {
+		t.Fatalf("selection should scroll into view, got %q:\n%s", m.selID, view)
+	}
+	for range 30 {
+		m = press(m, "j")
 	}
 	m = press(m, "j")
-	if m.msgScroll != -1 {
-		t.Fatalf("returning to the bottom should re-enable follow mode, got %d", m.msgScroll)
+	if m.selID != "" || m.msgScroll != -1 {
+		t.Fatalf("moving past the last message should follow the bottom again, got %q at %d", m.selID, m.msgScroll)
 	}
 	m = press(m, "g")
 	if view := m.View(); !strings.Contains(view, "message 0") || !strings.Contains(view, "more lines") {
 		t.Fatalf("g should jump to the top:\n%s", view)
+	}
+}
+
+func TestReplyAndReactionRendering(t *testing.T) {
+	m := newTestModel(t,
+		apptypes.Message{ID: "1", Sender: "Alice", Content: "lunch?", Timestamp: t0,
+			Reactions: map[string]string{"me": "👍", "x@s.whatsapp.net": "👍", "y@s.whatsapp.net": "❤️"}},
+		apptypes.Message{ID: "2", Sender: "You", FromMe: true, Content: "sure", Timestamp: t0.Add(time.Minute),
+			Quote: "Alice: lunch?"},
+	)
+	view := m.View()
+	for _, want := range []string{"👍 2  ❤️", "▎ Alice: lunch?"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("view is missing %q:\n%s", want, view)
+		}
+	}
+
+	m = press(m, "tab", "k", "k", "r")
+	if m.focus != focusInput || m.target == nil || m.target.ID != "1" || m.reacting {
+		t.Fatalf("r should reply to the selected message: focus %v, target %+v", m.focus, m.target)
+	}
+	if !strings.Contains(m.View(), "↩ Alice: lunch?") {
+		t.Errorf("input should show what is replied to:\n%s", m.View())
+	}
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if m = updated.(Model); m.target != nil || m.focus != focusInput {
+		t.Fatal("Esc should cancel the reply and stay in the input")
 	}
 }
 

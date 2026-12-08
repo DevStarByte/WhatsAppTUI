@@ -4,8 +4,10 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 
+	"DevStarByte/internal/state"
 	apptypes "DevStarByte/internal/types"
 )
 
@@ -103,13 +105,48 @@ func extractMsgContent(m *waE2E.Message) string {
 		return "[Poll: " + m.GetPollCreationMessageV2().GetName() + "]"
 	case m.GetPollCreationMessageV3() != nil:
 		return "[Poll: " + m.GetPollCreationMessageV3().GetName() + "]"
-	case m.GetReactionMessage() != nil:
-		// An empty reaction text means a reaction was removed.
-		if text := m.GetReactionMessage().GetText(); text != "" {
-			return "[Reaction: " + text + "]"
-		}
 	}
 	return ""
+}
+
+// contextInfo returns the reply context of a message, if it has one.
+func contextInfo(m *waE2E.Message) *waE2E.ContextInfo {
+	m = unwrapMessage(m)
+	for _, c := range []interface{ GetContextInfo() *waE2E.ContextInfo }{
+		m.GetExtendedTextMessage(), m.GetImageMessage(), m.GetVideoMessage(),
+		m.GetDocumentMessage(), m.GetAudioMessage(), m.GetStickerMessage(),
+	} {
+		if ci := c.GetContextInfo(); ci != nil {
+			return ci
+		}
+	}
+	return nil
+}
+
+// quoteOf returns the "Sender: text" line of the message evt replies to, or "".
+func quoteOf(s *state.AppState, evt *events.Message) string {
+	ci := contextInfo(evt.Message)
+	text := extractMsgContent(ci.GetQuotedMessage())
+	if ci.GetStanzaID() == "" || text == "" {
+		return ""
+	}
+	return participantName(s, ci.GetParticipant(), evt) + ": " + text
+}
+
+// participantName names the sender of a quoted message.
+func participantName(s *state.AppState, participant string, evt *events.Message) string {
+	jid, err := types.ParseJID(participant)
+	if err != nil || jid.IsEmpty() {
+		return senderName(evt) // 1:1 chats may leave it out
+	}
+	if s.Client != nil && s.Client.Store != nil && s.Client.Store.ID != nil &&
+		(jid.User == s.Client.Store.ID.User || jid.User == s.Client.Store.LID.User) {
+		return "You"
+	}
+	if name := s.ContactName(jid); name != "" {
+		return name
+	}
+	return "+" + jid.User
 }
 
 func withCaption(label, caption string) string {

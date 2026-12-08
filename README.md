@@ -18,6 +18,8 @@ Built with Go, [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [wha
 - **Message yourself.** The list always has a chat with your own number, shown as "*Your name* (You)", for notes and links. Search for `you` to find it.
 - **Deleted messages.** Messages the sender deletes stay in the history, shown in red with a `deleted` tag. If the original never arrived, a red "This message was deleted" placeholder is shown instead.
 - **Edited messages.** They show their current text with an `edited` tag. Press `e` in the message panel to show every earlier version above it.
+- **Replies and reactions.** In the message panel, `k`/`j` select a message: `r` replies to it, `+` reacts with an emoji (send an empty reaction to remove yours). Replies show the quoted message above them; reactions show under the message they belong to.
+- **Send images and files.** Type `/file <path>` in the input. JPEG and PNG go as images, anything else as a document (up to 100 MB).
 - **Images.** Received images download by themselves and show inline, drawn with `chafa` if it's installed and with colored half blocks if not. Works in any true-color terminal.
 
 ## Install
@@ -92,7 +94,9 @@ Releases: push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The r
 | Input | Action |
 | --- | --- |
 | Tab | Switch between panels |
-| j / ↓, k / ↑ | Move down / up |
+| j / ↓, k / ↑ | Move down / up (in the message panel: select a message) |
+| r / + | Reply to / react to the selected message (message panel) |
+| /file &lt;path&gt; | Send an image or file (input) |
 | Enter | Open a chat, or send the message in the input |
 | / or Ctrl + F | Search chats (Enter opens, Tab keeps the filter, Esc clears it) |
 | g / G | Jump to top / bottom |
@@ -102,7 +106,7 @@ Releases: push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The r
 | Ctrl + W | Delete the last word (input) |
 | Ctrl + U / Ctrl + K | Delete to the start / end of the line (input) |
 | Ctrl + A / Ctrl + E | Move the cursor to the start / end (input) |
-| Esc | Go back |
+| Esc | Go back, clear the selection, or cancel a reply or reaction |
 | q | Quit |
 
 ## License

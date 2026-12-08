@@ -222,6 +222,12 @@ func mergeMessage(old, in types.Message) types.Message {
 		out.Deleted = true
 		out.DeletedAt = in.DeletedAt
 	}
+	if in.Quote != "" {
+		out.Quote = in.Quote
+	}
+	if out.Reactions == nil {
+		out.Reactions = in.Reactions
+	}
 	if out.EditedAt.IsZero() && !in.EditedAt.IsZero() {
 		out.EditedAt = in.EditedAt
 		out.Edits = in.Edits
@@ -325,6 +331,33 @@ func (s *AppState) RevokeMessage(chatKey string, placeholder types.Message, at t
 		placeholder.DeletedAt = at
 		stored, _ = s.upsertLocked(chatKey, placeholder)
 	}
+	s.messagesMu.Unlock()
+
+	s.DB.PersistMessage(chatKey, stored)
+	return true
+}
+
+// SetReaction sets who's reaction on a message; an empty emoji removes it.
+// Reactions to unknown messages are dropped. It reports whether anything changed.
+func (s *AppState) SetReaction(chatKey, msgID, who, emoji string) bool {
+	s.messagesMu.Lock()
+	msgs := s.messages[chatKey]
+	i := indexOf(msgs, msgID)
+	if i < 0 || msgs[i].Reactions[who] == emoji {
+		s.messagesMu.Unlock()
+		return false
+	}
+	r := make(map[string]string, len(msgs[i].Reactions)+1)
+	for k, v := range msgs[i].Reactions {
+		r[k] = v
+	}
+	if emoji == "" {
+		delete(r, who)
+	} else {
+		r[who] = emoji
+	}
+	msgs[i].Reactions = r
+	stored := msgs[i]
 	s.messagesMu.Unlock()
 
 	s.DB.PersistMessage(chatKey, stored)

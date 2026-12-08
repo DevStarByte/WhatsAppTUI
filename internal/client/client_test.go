@@ -109,8 +109,7 @@ func TestExtractMsgContent(t *testing.T) {
 		{"ephemeral image", &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{
 			Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("cat")}},
 		}}, "[Image: cat]"},
-		{"reaction", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("👍")}}, "[Reaction: 👍]"},
-		{"removed reaction", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("")}}, ""},
+		{"reaction", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("👍")}}, ""},
 		{"protocol", protocol(waE2E.ProtocolMessage_REVOKE, "x", nil), ""},
 		{"nil", nil, ""},
 	}
@@ -153,6 +152,58 @@ func TestHistoryNewestFirstKeepsEditsAndDeletes(t *testing.T) {
 	}
 	if b := msgs[1]; !b.Deleted || b.Content != "to be deleted" {
 		t.Fatalf("deleted message not kept: %+v", b)
+	}
+}
+
+func reaction(target, emoji string) *waE2E.Message {
+	return &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{
+		Key: &waCommon.MessageKey{ID: proto.String(target)}, Text: proto.String(emoji),
+	}}
+}
+
+func TestReactionsAttachToTheirMessage(t *testing.T) {
+	s := state.New(nil, nil, testLogger)
+	handleLiveMessage(s, event("A", start, &waE2E.Message{Conversation: proto.String("hello")}))
+	handleLiveMessage(s, event("R1", start.Add(time.Minute), reaction("A", "👍")))
+	handleLiveMessage(s, event("R2", start.Add(2*time.Minute), reaction("unknown", "🎉")))
+
+	msgs := s.Messages(chat.String())
+	if len(msgs) != 1 || msgs[0].Reactions[chat.String()] != "👍" {
+		t.Fatalf("reaction should be on message A and not a message itself: %+v", msgs)
+	}
+	handleLiveMessage(s, event("R3", start.Add(3*time.Minute), reaction("A", "")))
+	if r := s.Messages(chat.String())[0].Reactions; len(r) != 0 {
+		t.Fatalf("empty reaction should remove it: %v", r)
+	}
+}
+
+func TestReplyKeepsQuote(t *testing.T) {
+	s := state.New(nil, nil, testLogger)
+	handleLiveMessage(s, event("B", start, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String("sure"),
+		ContextInfo: &waE2E.ContextInfo{
+			StanzaID:      proto.String("A"),
+			QuotedMessage: &waE2E.Message{Conversation: proto.String("lunch?")},
+		},
+	}}))
+	if m := s.Messages(chat.String())[0]; m.Content != "sure" || m.Quote != "Alice: lunch?" {
+		t.Fatalf("quote not kept: %+v", m)
+	}
+}
+
+func TestHistoryReactions(t *testing.T) {
+	s := state.New(nil, nil, testLogger)
+	msg := webMsg("A", start, &waE2E.Message{Conversation: proto.String("hi")})
+	msg.Message.Reactions = []*waWeb.Reaction{
+		{Key: &waCommon.MessageKey{FromMe: proto.Bool(true)}, Text: proto.String("❤️")},
+		{Key: &waCommon.MessageKey{RemoteJID: proto.String(chat.String())}, Text: proto.String("👍")},
+	}
+	processHistoryConversation(s, &waHistorySync.Conversation{
+		ID: proto.String(chat.String()), Messages: []*waHistorySync.HistorySyncMsg{msg},
+	}, nil)
+	r := s.Messages(chat.String())[0].Reactions
+	if r["me"] != "❤️" || r[chat.String()] != "👍" {
+		t.Fatalf("history reactions lost: %v", r)
 	}
 }
 

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"hash/fnv"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"go.mau.fi/whatsmeow/types"
 
+	"DevStarByte/internal/client"
 	"DevStarByte/internal/state"
 	apptypes "DevStarByte/internal/types"
 )
@@ -265,7 +267,7 @@ func (m Model) renderMessages(l layout) (string, []sixelOverlay) {
 		return strings.Join(append(header, hint), "\n"), nil
 	}
 
-	msgLines, images := m.messageLines(key, w)
+	msgLines, images, _ := m.messageLines(key, w)
 	total := len(msgLines)
 	if total == 0 {
 		hint := sMuted.Render("No messages yet. Type below and press Enter.")
@@ -304,10 +306,9 @@ type imagePlacement struct {
 	blk       imageBlock
 }
 
-// messageLines renders all messages of a chat into terminal lines.
-func (m Model) messageLines(key string, w int) ([]string, []imagePlacement) {
-	var lines []string
-	var images []imagePlacement
+// messageLines renders all messages of a chat into terminal lines. starts[i]
+// is the first line of message i.
+func (m Model) messageLines(key string, w int) (lines []string, images []imagePlacement, starts []int) {
 	var lastDate string
 	for _, msg := range m.state.Messages(key) {
 		// Date separator whenever the day changes.
@@ -318,6 +319,7 @@ func (m Model) messageLines(key string, w int) ([]string, []imagePlacement) {
 			rule := sDivider.Render(strings.Repeat("─", side))
 			lines = append(lines, rule+" "+label+" "+rule, "")
 		}
+		starts = append(starts, len(lines))
 		msgLines, img := m.formatMsg(msg, w)
 		if img != nil {
 			img.line += len(lines)
@@ -326,7 +328,7 @@ func (m Model) messageLines(key string, w int) ([]string, []imagePlacement) {
 		lines = append(lines, msgLines...)
 		lines = append(lines, "")
 	}
-	return lines, images
+	return lines, images, starts
 }
 
 // maxMsgScroll returns the largest scroll offset for the selected chat.
@@ -336,7 +338,7 @@ func (m Model) maxMsgScroll() int {
 		return 0
 	}
 	l := m.layout()
-	lines, _ := m.messageLines(key, l.msgInner)
+	lines, _, _ := m.messageLines(key, l.msgInner)
 	return max(0, len(lines)-l.msgRows)
 }
 
@@ -368,8 +370,14 @@ func (m Model) formatMsg(msg apptypes.Message, w int) ([]string, *imagePlacement
 	if msg.Deleted {
 		meta += sDeletedTag.Render(" · deleted")
 	}
+	if msg.ID == m.selID {
+		meta = sAccent.Bold(true).Render("▶ ") + meta
+	}
 
 	var body []string
+	if msg.Quote != "" {
+		body = append(body, sQuote.Render("▎ "+truncateStr(msg.Quote, textW-2)))
+	}
 
 	// Previous versions of an edited message, oldest first.
 	if m.showEdits {
@@ -412,6 +420,10 @@ func (m Model) formatMsg(msg apptypes.Message, w int) ([]string, *imagePlacement
 		}
 	}
 
+	if r := reactionLine(msg.Reactions); r != "" {
+		body = append(body, sTime.Render(r))
+	}
+
 	lines := []string{meta}
 	lines = append(lines, body...)
 	if msg.FromMe {
@@ -445,6 +457,32 @@ func blockWrap(text string, w int) []string {
 	return lines
 }
 
+// reactionLine summarises reactions as "👍 2  ❤️", most used first.
+func reactionLine(reactions map[string]string) string {
+	counts := map[string]int{}
+	for _, e := range reactions {
+		counts[e]++
+	}
+	emojis := make([]string, 0, len(counts))
+	for e := range counts {
+		emojis = append(emojis, e)
+	}
+	sort.Slice(emojis, func(a, b int) bool {
+		if counts[emojis[a]] != counts[emojis[b]] {
+			return counts[emojis[a]] > counts[emojis[b]]
+		}
+		return emojis[a] < emojis[b]
+	})
+	parts := make([]string, len(emojis))
+	for i, e := range emojis {
+		parts[i] = e
+		if counts[e] > 1 {
+			parts[i] += fmt.Sprintf(" %d", counts[e])
+		}
+	}
+	return strings.Join(parts, "  ")
+}
+
 // senderStyle gives each sender a stable colour.
 func senderStyle(name string) lipgloss.Style {
 	h := fnv.New32a()
@@ -468,6 +506,15 @@ func (m Model) renderInput(totalW int) string {
 	r := []rune(m.inputText)
 	hint := keyHints("Enter", "send", "Esc", "back", "Tab", "switch") + " "
 	prefix := sAccent.Bold(true).Render("❯ ")
+	if m.target != nil {
+		label := "↩ "
+		hint = keyHints("Enter", "send", "Esc", "cancel") + " "
+		if m.reacting {
+			label = "React to "
+			hint = keyHints("Enter", "react (empty removes)", "Esc", "cancel") + " "
+		}
+		prefix = sQuote.Render(label+truncateStr(client.QuoteLine(*m.target), max(10, totalW/4))) + " " + prefix
+	}
 
 	// Space for the typed text (inside the border, minus prefix and hint).
 	innerW := max(1, totalW-lipgloss.Width(hint)-lipgloss.Width(prefix)-2)
@@ -487,7 +534,7 @@ func (m Model) renderInput(totalW int) string {
 			display = string(sub) + cursor.Render(" ")
 		}
 	case m.inputText == "":
-		display = sMuted.Render("Type a message…")
+		display = sMuted.Render("Type a message, or /file <path> to send a file…")
 	default:
 		display = truncateStr(m.inputText, innerW)
 	}
@@ -519,7 +566,10 @@ func (m Model) renderStatus() string {
 		flash = "  " + lipgloss.NewStyle().Foreground(clrText).Render(m.statusMsg)
 	}
 	keys := keyHints("j/k", "move", "/", "search", "g/G", "top/end", "e", "edits", "i", "type", "q", "quit")
-	if m.focus == focusSearch {
+	switch m.focus {
+	case focusMessages:
+		keys = keyHints("j/k", "select", "r", "reply", "+", "react", "e", "edits", "g/G", "top/end", "Esc", "back")
+	case focusSearch:
 		keys = keyHints("type", "filter", "↑/↓", "select", "Enter", "open", "Tab", "keep", "Esc", "clear")
 	}
 	return sStatus.Width(m.width).MaxHeight(1).Render(syncStatus + flash + "   " + keys)

@@ -62,7 +62,12 @@ func downloadAndCacheImage(s *state.AppState, imgMsg *waE2E.ImageMessage) string
 		s.Logger.Warning("Failed to download image: " + err.Error())
 		return ""
 	}
-	hash := imgMsg.GetFileSHA256()
+	return cacheImage(s, data, imgMsg.GetFileSHA256())
+}
+
+// cacheImage shrinks an image and stores it as JPEG in the media cache.
+// Returns the file path on success, or "" on failure.
+func cacheImage(s *state.AppState, data, hash []byte) string {
 	if len(hash) == 0 {
 		sum := sha256.Sum256(data)
 		hash = sum[:]

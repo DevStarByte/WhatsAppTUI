@@ -42,6 +42,12 @@ type Message struct {
 	EditedAt time.Time
 	// Edits holds the previous versions of the message, oldest first.
 	Edits []MessageVersion
+
+	// Quote is the message this one replies to, as "Sender: text" ("" if none).
+	Quote string
+	// Reactions maps who reacted ("me" or a sender JID) to their emoji. It is
+	// never modified in place: a change replaces the map.
+	Reactions map[string]string
 }
 
 // MessageVersion is one historic version of an edited message.

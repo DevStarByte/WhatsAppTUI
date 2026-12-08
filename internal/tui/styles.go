@@ -89,6 +89,10 @@ var (
 			Foreground(clrDeleted).
 			Bold(true)
 
+	sQuote = lipgloss.NewStyle().
+		Foreground(clrMuted).
+		Italic(true)
+
 	sEditLabel = lipgloss.NewStyle().
 			Foreground(clrMuted).
 			Italic(true)
