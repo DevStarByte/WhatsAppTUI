@@ -12,7 +12,7 @@ import (
 
 // SendMessage sends a text message to a WhatsApp JID and stores it locally.
 func SendMessage(s *state.AppState, jid types.JID, text string) error {
-	s.Logger.Info("Sending message to " + jid.String() + ": " + truncateLog(text, 80))
+	s.Logger.Debug("Sending message to " + jid.String() + ": " + truncateLog(text, 80))
 	resp, err := s.Client.SendMessage(context.Background(), jid, &waE2E.Message{
 		Conversation: &text,
 	})

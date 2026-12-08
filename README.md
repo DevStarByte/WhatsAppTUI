@@ -75,7 +75,13 @@ The app keeps its files in the folder it's started from (the project folder with
 | `whatsapp.db` | Login session |
 | `messages.db` | Chat history and edit history |
 | `media_cache/` | Downloaded images |
-| `.log` | Debug log |
+| `.log` | Log, moved to `.log.1` once it passes 5 MB. Message text is only logged with `--debug` |
+
+These files are readable by your user only.
+
+Options: `--debug` writes debug details to the log, `--version` prints the version, `--help` lists the options.
+
+If you remove this device on your phone, the header shows "logged out": start the app again to link it with a new QR code.
 
 To log out, run `./run.sh --logout` or delete `whatsapp.db`, then start the app again.
 

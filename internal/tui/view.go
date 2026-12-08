@@ -87,7 +87,10 @@ func (m Model) View() string {
 func (m Model) renderHeader() string {
 	left := sHeader.Foreground(clrGreen).Bold(true).Render(" ◉ WhatsApp")
 	right := sHeader.Foreground(clrGreen).Render("● online ")
-	if !m.state.Connected() {
+	switch {
+	case m.state.LoggedOut():
+		right = sHeader.Foreground(clrDeleted).Render("● logged out: restart to link again ")
+	case !m.state.Connected():
 		right = sHeader.Foreground(clrDeleted).Render("● offline ")
 	}
 	gap := max(0, m.width-lipgloss.Width(left)-lipgloss.Width(right))

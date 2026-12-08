@@ -38,6 +38,7 @@ type AppState struct {
 	HistoryCh chan struct{}
 
 	connected atomic.Bool
+	loggedOut atomic.Bool
 
 	contactNames sync.Map // JID string → saved address book name ("" if none)
 }
@@ -106,6 +107,18 @@ func (s *AppState) NotifyHistory() {
 func (s *AppState) SetConnected(c bool) {
 	s.connected.Store(c)
 	s.Notify()
+}
+
+// SetLoggedOut records that WhatsApp ended this device's session (whatsmeow
+// has already deleted it) and refreshes the TUI.
+func (s *AppState) SetLoggedOut() {
+	s.loggedOut.Store(true)
+	s.SetConnected(false)
+}
+
+// LoggedOut reports whether the session was ended from the phone or by WhatsApp.
+func (s *AppState) LoggedOut() bool {
+	return s.loggedOut.Load()
 }
 
 // Connected reports whether the client is currently connected.

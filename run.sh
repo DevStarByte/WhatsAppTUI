@@ -53,7 +53,7 @@ install_deps() {
 
 build() {
     echo ":: Building $BINARY..."
-    go build -o "$BINARY" ./cmd/whatsapp-tui
+    go build -ldflags "-X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" -o "$BINARY" ./cmd/whatsapp-tui
     echo ":: Build complete."
 }
 

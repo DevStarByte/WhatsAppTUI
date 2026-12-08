@@ -58,8 +58,8 @@ func NewEventHandler(s *state.AppState) func(interface{}) {
 			s.Logger.Warning("Disconnected from WhatsApp")
 			s.SetConnected(false)
 		case *events.LoggedOut:
-			s.Logger.Warning("Logged out from WhatsApp")
-			s.SetConnected(false)
+			s.Logger.Warning("Logged out from WhatsApp, session deleted: " + evt.Reason.String())
+			s.SetLoggedOut()
 		}
 	}
 }
@@ -77,7 +77,7 @@ func handleLiveMessage(s *state.AppState, evt *events.Message) {
 		s.Logger.Debug("Skipping message without displayable content from " + chatJID.String())
 		return
 	}
-	s.Logger.Info("New message in " + chatJID.String() + " from " + msg.Sender + ": " + truncateLog(msg.Content, 80))
+	s.Logger.Debug("New message in " + chatJID.String() + " from " + msg.Sender + ": " + truncateLog(msg.Content, 80))
 
 	update := state.ChatUpdate{JID: chatJID, LastMsg: preview(*msg), LastTime: msg.Timestamp}
 	if isNew && !msg.FromMe {

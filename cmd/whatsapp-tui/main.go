@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -30,8 +31,33 @@ const (
 	exitDeviceStoreError = 11
 )
 
+// version is set at build time: -ldflags "-X main.version=1.0.0".
+var version = "dev"
+
+// maxLogSize is when .log is moved to .log.1 at startup, so it never grows past twice this.
+const maxLogSize = 5 << 20
+
 func main() {
-	os.Exit(run())
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	debug := flag.Bool("debug", false, "write debug details, including message text, to the log")
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), `WhatsApp in your terminal.
+
+Usage: whatsapp-tui [--debug] [--version] [--help]
+
+On first start a QR code is shown: scan it in WhatsApp under Linked Devices.
+Session, chat history, media and the log (.log) are kept in the current folder.
+
+Options:
+`)
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("whatsapp-tui " + version)
+		return
+	}
+	os.Exit(run(*debug))
 }
 
 // fail logs an error and also prints it, since the log file is easy to miss.
@@ -41,13 +67,21 @@ func fail(logger *Logger.Logger, code int, msg string) int {
 	return code
 }
 
-func run() int {
-	logger, err := Logger.NewLogger(Logger.DEBUG, "./.log", false)
+func run(debug bool) int {
+	makePrivate()
+	if fi, err := os.Stat(".log"); err == nil && fi.Size() > maxLogSize {
+		os.Rename(".log", ".log.1")
+	}
+	level := Logger.INFO
+	if debug {
+		level = Logger.DEBUG
+	}
+	logger, err := Logger.NewLogger(level, "./.log", false)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Failed to create logger: "+err.Error())
 		return exitError
 	}
-	logger.Info("Starting WhatsApp TUI...")
+	logger.Info("Starting WhatsApp TUI " + version + "...")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
