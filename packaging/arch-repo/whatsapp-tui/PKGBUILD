@@ -14,7 +14,8 @@ license=('MIT')
 # go-sqlite3 bundles SQLite, so only libc is needed at runtime
 depends=('glibc')
 makedepends=('git' 'go')
-optdepends=('chafa: sharper inline images (falls back to half blocks without it)')
+optdepends=('chafa: sharper inline images (falls back to half blocks without it)'
+            'libnotify: desktop notifications for new messages')
 options=('!debug')
 source=("whatsapp-tui::git+$url.git#tag=v$pkgver")
 sha256sums=('SKIP')

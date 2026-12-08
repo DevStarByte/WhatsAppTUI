@@ -155,3 +155,5 @@ func TestHistoryNewestFirstKeepsEditsAndDeletes(t *testing.T) {
 		t.Fatalf("deleted message not kept: %+v", b)
 	}
 }
+
+func init() { notifySend = "" } // no real desktop notifications from tests
