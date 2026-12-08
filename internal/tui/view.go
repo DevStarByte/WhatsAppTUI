@@ -61,10 +61,13 @@ func (m Model) View() string {
 		Render(m.renderChatList(l))
 
 	msgBorder := sIdle
-	if m.focus == focusMessages {
+	if m.focus == focusMessages || m.focus == focusSettings {
 		msgBorder = sActive
 	}
 	msgContent, sixels := m.renderMessages(l)
+	if m.focus == focusSettings {
+		msgContent, sixels = m.renderSettings(l), nil
+	}
 	msgBox := msgBorder.Width(l.msgInner).MaxWidth(l.msgInner + 2).Height(l.innerH).
 		Render(msgContent)
 
@@ -297,6 +300,22 @@ func (m Model) renderMessages(l layout) (string, []sixelOverlay) {
 	}
 
 	return clampContent(strings.Join(append(header, visible...), "\n"), w), sixels
+}
+
+// renderSettings is the settings screen, shown in the message panel.
+func (m Model) renderSettings(l layout) string {
+	w := l.msgInner
+	box := "[ ]"
+	if m.state.ReadReceipts() {
+		box = "[x]"
+	}
+	lines := []string{
+		sAccent.Bold(true).Render("Settings"),
+		sDivider.Render(strings.Repeat("─", w)),
+		sAccent.Bold(true).Render("▶ ") + sKey.Render(box+" Send read receipts"),
+		sMuted.Render("    When off, people don't see blue ticks when you read their messages."),
+	}
+	return clampContent(strings.Join(lines, "\n"), w)
 }
 
 // imagePlacement is where an image with a sixel rendering sits in the
@@ -565,10 +584,12 @@ func (m Model) renderStatus() string {
 	if m.statusMsg != "" && time.Since(m.statusTime) < 4*time.Second {
 		flash = "  " + lipgloss.NewStyle().Foreground(clrText).Render(m.statusMsg)
 	}
-	keys := keyHints("j/k", "move", "/", "search", "g/G", "top/end", "e", "edits", "i", "type", "q", "quit")
+	keys := keyHints("j/k", "move", "/", "search", "g/G", "top/end", "s", "settings", "i", "type", "q", "quit")
 	switch m.focus {
 	case focusMessages:
 		keys = keyHints("j/k", "select", "r", "reply", "+", "react", "e", "edits", "g/G", "top/end", "Esc", "back")
+	case focusSettings:
+		keys = keyHints("Space", "toggle", "Esc", "back")
 	case focusSearch:
 		keys = keyHints("type", "filter", "↑/↓", "select", "Enter", "open", "Tab", "keep", "Esc", "clear")
 	}

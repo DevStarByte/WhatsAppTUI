@@ -44,6 +44,10 @@ var schema = []string{
 		last_msg   TEXT NOT NULL DEFAULT '',
 		last_ts    INTEGER NOT NULL DEFAULT 0
 	)`,
+	`CREATE TABLE IF NOT EXISTS settings (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	)`,
 	// Previous versions of edited messages.
 	`CREATE TABLE IF NOT EXISTS message_edits (
 		chat_jid  TEXT    NOT NULL,
@@ -421,6 +425,28 @@ func (s *Store) ResolveNameFromMessages(jid string) string {
 		return ""
 	}
 	return name
+}
+
+// ── Settings ──────────────────────────────────────────────────────────────────
+
+// Setting returns a stored setting, or def if it was never set.
+func (s *Store) Setting(key, def string) string {
+	if s == nil || s.db == nil {
+		return def
+	}
+	var v string
+	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v); err != nil {
+		return def
+	}
+	return v
+}
+
+// SetSetting stores a setting.
+func (s *Store) SetSetting(key, value string) {
+	if s == nil || s.db == nil {
+		return
+	}
+	s.exec("save setting", `INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)`, key, value)
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

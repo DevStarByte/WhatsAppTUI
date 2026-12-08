@@ -20,6 +20,7 @@ Built with Go, [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [wha
 - **Edited messages.** They show their current text with an `edited` tag. Press `e` in the message panel to show every earlier version above it.
 - **Replies and reactions.** In the message panel, `k`/`j` select a message: `r` replies to it, `+` reacts with an emoji (send an empty reaction to remove yours). Replies show the quoted message above them; reactions show under the message they belong to.
 - **Send images and files.** Type `/file <path>` in the input. JPEG and PNG go as images, anything else as a document (up to 100 MB).
+- **Read receipts.** Opening a chat marks its new messages as read on your phone and shows the sender blue ticks. Turn this off under Settings (`s` in the chat list).
 - **Images.** Received images download by themselves and show inline, drawn with `chafa` if it's installed and with colored half blocks if not. Works in any true-color terminal.
 
 ## Install
@@ -101,6 +102,7 @@ Releases: push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The r
 | / or Ctrl + F | Search chats (Enter opens, Tab keeps the filter, Esc clears it) |
 | g / G | Jump to top / bottom |
 | PgUp / PgDn | Scroll a page (also Ctrl + U / Ctrl + D in the message panel) |
+| s | Settings: Space toggles read receipts (chat list) |
 | e | Show / hide the edit history of edited messages (message panel) |
 | Mouse wheel | Scroll messages or move through the chat list |
 | Ctrl + W | Delete the last word (input) |

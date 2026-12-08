@@ -309,3 +309,18 @@ func TestImageSixelOverlayPosition(t *testing.T) {
 		t.Errorf("sixel drawn although the cell size is unknown")
 	}
 }
+
+func TestReadReceiptsSetting(t *testing.T) {
+	m := newTestModel(t)
+	if !m.state.ReadReceipts() {
+		t.Fatal("read receipts should be on by default")
+	}
+	m = press(m, "s", " ")
+	if m.focus != focusSettings || m.state.ReadReceipts() || !strings.Contains(m.View(), "[ ] Send read receipts") {
+		t.Fatalf("space should turn read receipts off:\n%s", m.View())
+	}
+	m = press(m, " ", "s")
+	if m.focus != focusChatList || !m.state.ReadReceipts() {
+		t.Fatal("space should turn them back on, s should close the settings")
+	}
+}

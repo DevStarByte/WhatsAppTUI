@@ -21,6 +21,7 @@ const (
 	focusMessages
 	focusInput
 	focusSearch
+	focusSettings
 )
 
 // ── Model ─────────────────────────────────────────────────────────────────────
@@ -219,10 +220,11 @@ func (m Model) setSearch(query string) Model {
 	return m
 }
 
-// markSelectedRead clears the unread counter of the open chat.
+// markSelectedRead clears the unread counter of the open chat and sends read
+// receipts for those messages (if turned on).
 func (m Model) markSelectedRead() Model {
 	if key := m.selectedKey(); key != "" {
-		m.state.MarkRead(key)
+		client.SendReadReceipts(m.state, m.chats[m.selectedChat].JID, m.state.MarkRead(key))
 		m.chats[m.selectedChat].Unread = 0
 	}
 	return m
@@ -360,6 +362,8 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.keyMessages(msg)
 	case focusInput:
 		return m.keyInput(msg)
+	case focusSettings:
+		return m.keySettings(msg)
 	}
 	return m, nil
 }
@@ -370,6 +374,8 @@ func (m Model) keyChatList(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case "/":
 		m.focus = focusSearch
+	case "s":
+		m.focus = focusSettings
 	case "esc":
 		if m.search != "" {
 			m = m.setSearch("")
@@ -433,6 +439,17 @@ func (m Model) keySearch(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case tea.KeyRunes:
 			m = m.setSearch(m.search + strings.NewReplacer("\n", " ", "\r", "").Replace(string(k.Runes)))
 		}
+	}
+	return m, nil
+}
+
+// keySettings handles the settings screen.
+func (m Model) keySettings(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch k.String() {
+	case "esc", "q", "s":
+		m.focus = focusChatList
+	case " ", "enter":
+		m.state.SetReadReceipts(!m.state.ReadReceipts())
 	}
 	return m, nil
 }

@@ -40,12 +40,14 @@ type AppState struct {
 	connected atomic.Bool
 	loggedOut atomic.Bool
 
+	readReceipts atomic.Bool // send read receipts (blue ticks) when a chat is opened
+
 	contactNames sync.Map // JID string → saved address book name ("" if none)
 }
 
 // New creates a new AppState with the given dependencies.
 func New(client *whatsmeow.Client, store *db.Store, logger *Logger.Logger) *AppState {
-	return &AppState{
+	s := &AppState{
 		Client:       client,
 		DB:           store,
 		Logger:       logger,
@@ -55,6 +57,23 @@ func New(client *whatsmeow.Client, store *db.Store, logger *Logger.Logger) *AppS
 		UpdateCh:     make(chan struct{}, 1),
 		HistoryCh:    make(chan struct{}, 8),
 	}
+	s.readReceipts.Store(store.Setting("read_receipts", "on") == "on")
+	return s
+}
+
+// ReadReceipts reports whether read receipts are sent.
+func (s *AppState) ReadReceipts() bool {
+	return s.readReceipts.Load()
+}
+
+// SetReadReceipts turns sending read receipts on or off and saves the choice.
+func (s *AppState) SetReadReceipts(on bool) {
+	s.readReceipts.Store(on)
+	v := "off"
+	if on {
+		v = "on"
+	}
+	s.DB.SetSetting("read_receipts", v)
 }
 
 // ContactName returns the name the user saved for jid in their address book,
@@ -648,15 +667,18 @@ func (s *AppState) ChatList() []types.ChatItem {
 	return list
 }
 
-// MarkRead resets the unread counter of a chat. It reports whether it changed.
-func (s *AppState) MarkRead(key string) bool {
+// MarkRead resets the unread counter of a chat and returns how many unread
+// messages it had.
+func (s *AppState) MarkRead(key string) int {
 	s.chatsMu.Lock()
 	defer s.chatsMu.Unlock()
-	if c, ok := s.chats[key]; ok && c.Unread > 0 {
-		c.Unread = 0
-		return true
+	c, ok := s.chats[key]
+	if !ok {
+		return 0
 	}
-	return false
+	n := c.Unread
+	c.Unread = 0
+	return n
 }
 
 // IsNumeric reports whether s is empty or consists only of digits, i.e. it is

@@ -156,8 +156,8 @@ func TestChatUpdatesAndOrdering(t *testing.T) {
 	if !list[1].LastTime.Equal(t0) {
 		t.Fatal("older update replaced the last message")
 	}
-	if !s.MarkRead(b.String()) || s.MarkRead(b.String()) {
-		t.Fatal("MarkRead should report a change exactly once")
+	if s.MarkRead(b.String()) == 0 || s.MarkRead(b.String()) != 0 {
+		t.Fatal("MarkRead should report the unread messages exactly once")
 	}
 	// A real name is not overwritten by a later hint.
 	s.UpdateChat(ChatUpdate{JID: b, Name: "Robert"})

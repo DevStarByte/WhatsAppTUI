@@ -40,6 +40,13 @@ func TestQuoteAndReactionsSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	if v := s.Setting("read_receipts", "on"); v != "on" {
+		t.Fatalf("unset setting should give the default, got %q", v)
+	}
+	s.SetSetting("read_receipts", "off")
+	if v := s.Setting("read_receipts", "on"); v != "off" {
+		t.Fatalf("setting not saved, got %q", v)
+	}
 	got := s.LoadAllMessages()["c"]
 	if len(got) != 1 || got[0].Quote != "Alice: lunch?" || got[0].Reactions["me"] != "👍" {
 		t.Fatalf("quote or reactions lost: %+v", got)
