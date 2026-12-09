@@ -15,6 +15,7 @@ license=('MIT')
 depends=('glibc')
 makedepends=('git' 'go')
 optdepends=('chafa: sharper inline images (falls back to half blocks without it)'
+            'ffmpeg: full-size GIF previews'
             'libnotify: desktop notifications for new messages')
 options=('!debug')
 source=("whatsapp-tui::git+$url.git#tag=v$pkgver")

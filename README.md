@@ -21,7 +21,7 @@ Built with Go, [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [wha
 - **Replies and reactions.** In the message panel, `k`/`j` select a message: `r` replies to it, `+` reacts with an emoji (send an empty reaction to remove yours). Replies show the quoted message above them; reactions show under the message they belong to.
 - **Send images and files.** Type `/file <path>` in the input. JPEG and PNG go as images, anything else as a document (up to 100 MB).
 - **Read receipts.** Opening a chat marks its new messages as read on your phone and shows the sender blue ticks. Turn this off under Settings (`s` in the chat list).
-- **Images.** Received images download by themselves and show inline, drawn with `chafa` if it's installed and with colored half blocks if not. Works in any true-color terminal.
+- **Images, stickers and GIFs.** Received images, stickers and GIFs download by themselves and show inline, drawn with `chafa` if it's installed and with colored half blocks if not. Works in any true-color terminal. Stickers and GIFs show their first frame; GIFs need `ffmpeg` for that and show a small preview without it.
 
 ## Install
 

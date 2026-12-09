@@ -3,6 +3,7 @@ package client
 import (
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -80,6 +81,8 @@ func extractMsgContent(m *waE2E.Message) string {
 		return m.GetExtendedTextMessage().GetText()
 	case m.GetImageMessage() != nil:
 		return withCaption("[Image", m.GetImageMessage().GetCaption())
+	case m.GetVideoMessage().GetGifPlayback():
+		return withCaption("[GIF", m.GetVideoMessage().GetCaption())
 	case m.GetVideoMessage() != nil:
 		return withCaption("[Video", m.GetVideoMessage().GetCaption())
 	case m.GetAudioMessage() != nil:
@@ -156,9 +159,19 @@ func withCaption(label, caption string) string {
 	return label + "]"
 }
 
-// getImageMessage returns the ImageMessage inside m, if any.
-func getImageMessage(m *waE2E.Message) *waE2E.ImageMessage {
-	return unwrapMessage(m).GetImageMessage()
+// getImageMessage returns the media inside m that shows as an image: an
+// image, a sticker or a GIF. Returns nil if there is none.
+func getImageMessage(m *waE2E.Message) whatsmeow.DownloadableMessage {
+	m = unwrapMessage(m)
+	switch {
+	case m.GetImageMessage() != nil:
+		return m.GetImageMessage()
+	case m.GetStickerMessage() != nil:
+		return m.GetStickerMessage()
+	case m.GetVideoMessage().GetGifPlayback():
+		return m.GetVideoMessage()
+	}
+	return nil
 }
 
 // preview is the chat-list summary of a message.

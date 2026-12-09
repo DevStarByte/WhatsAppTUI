@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"golang.org/x/image/webp"
 	"google.golang.org/protobuf/proto"
 
 	"DevStarByte/internal/state"
@@ -109,6 +111,7 @@ func TestExtractMsgContent(t *testing.T) {
 		{"ephemeral image", &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{
 			Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: proto.String("cat")}},
 		}}, "[Image: cat]"},
+		{"gif", &waE2E.Message{VideoMessage: &waE2E.VideoMessage{GifPlayback: proto.Bool(true)}}, "[GIF]"},
 		{"reaction", &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{Text: proto.String("👍")}}, ""},
 		{"protocol", protocol(waE2E.ProtocolMessage_REVOKE, "x", nil), ""},
 		{"nil", nil, ""},
@@ -208,3 +211,26 @@ func TestHistoryReactions(t *testing.T) {
 }
 
 func init() { notifySend = "" } // no real desktop notifications from tests
+
+func TestFirstWebPFrameDecodes(t *testing.T) {
+	// Animated WebPs made by ffmpeg: lossy with alpha (ALPH+VP8), lossless (VP8L), lossy (VP8).
+	for _, name := range []string{"anim_alpha.webp", "anim_ll.webp", "anim_lossy.webp"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := webp.Decode(bytes.NewReader(data)); err == nil {
+			t.Fatalf("%s: animated WebP decoded without firstWebPFrame, fixture is wrong", name)
+		}
+		img, err := webp.Decode(bytes.NewReader(firstWebPFrame(data)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if b := img.Bounds(); b.Dx() != 16 || b.Dy() != 16 {
+			t.Errorf("%s: size %v, want 16x16", name, b.Size())
+		}
+	}
+	if firstWebPFrame([]byte("not a webp")) != nil {
+		t.Error("non-WebP input gave a frame")
+	}
+}
