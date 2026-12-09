@@ -23,6 +23,7 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      - run: cargo test --locked --manifest-path tui/Cargo.toml
 
   release:
     needs: test

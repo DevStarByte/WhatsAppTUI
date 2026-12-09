@@ -13,29 +13,38 @@ url="https://github.com/DevStarByte/WhatsAppTUI"
 license=('MIT')
 # go-sqlite3 bundles SQLite, so only libc is needed at runtime
 depends=('glibc')
-makedepends=('git' 'go')
-optdepends=('chafa: sharper inline images (falls back to half blocks without it)'
-            'ffmpeg: full-size GIF previews'
+makedepends=('git' 'go' 'cargo')
+optdepends=('ffmpeg: full-size GIF previews'
             'libnotify: desktop notifications for new messages')
 options=('!debug')
 source=("whatsapp-tui::git+$url.git#tag=v$pkgver")
 sha256sums=('SKIP')
 
+prepare() {
+  cd whatsapp-tui
+  cargo fetch --locked --manifest-path tui/Cargo.toml --target "$(rustc --print host-tuple)"
+}
+
 build() {
   cd whatsapp-tui
   export CGO_CPPFLAGS="$CPPFLAGS" CGO_CFLAGS="$CFLAGS" CGO_CXXFLAGS="$CXXFLAGS" CGO_LDFLAGS="$LDFLAGS"
   go build -trimpath -buildmode=pie -mod=readonly -modcacherw -ldflags "-linkmode=external -X main.version=v$pkgver" \
-    -o whatsapp-tui ./cmd/whatsapp-tui
+    -o whatsapp-backend ./cmd/whatsapp-backend
+  WHATSAPP_TUI_VERSION=v$pkgver cargo build --frozen --release --manifest-path tui/Cargo.toml
 }
 
 check() {
   cd whatsapp-tui
   go test ./...
+  cargo test --frozen --manifest-path tui/Cargo.toml
 }
 
 package() {
   cd whatsapp-tui
-  install -Dm755 whatsapp-tui "$pkgdir/usr/lib/whatsapp-tui/whatsapp-tui"
+  # whatsapp-tui finds whatsapp-backend next to itself
+  install -Dm755 tui/target/release/whatsapp-tui "$pkgdir/usr/lib/whatsapp-tui/whatsapp-tui"
+  install -Dm755 whatsapp-backend "$pkgdir/usr/lib/whatsapp-tui/whatsapp-backend"
+  install -Dm644 packaging/systemd/whatsapp-backend.service "$pkgdir/usr/lib/systemd/user/whatsapp-backend.service"
   # The app keeps its session, chats and logs in the working directory: run it from a per-user data dir.
   install -dm755 "$pkgdir/usr/bin"
   cat > "$pkgdir/usr/bin/whatsapp-tui" <<'SH'

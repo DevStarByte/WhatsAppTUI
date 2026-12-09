@@ -1,0 +1,16 @@
+# Keeps WhatsApp connected after login, also while whatsapp-tui is closed, so
+# messages keep arriving with desktop notifications. Enable it with:
+#   systemctl --user enable --now whatsapp-backend
+# Uses the same data folder as /usr/bin/whatsapp-tui.
+[Unit]
+Description=WhatsApp backend for whatsapp-tui
+After=network-online.target
+
+[Service]
+ExecStart=/bin/sh -c 'd="${XDG_DATA_HOME:-$HOME/.local/share}/whatsapp-tui"; umask 077 && mkdir -p "$d" && cd "$d" && exec /usr/lib/whatsapp-tui/whatsapp-backend'
+# Exit code 12 means logged out: the restarted backend waits to pair again.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

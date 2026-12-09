@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/StarGames2025/Logger"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow/types"
 
@@ -130,13 +129,12 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// DisplayQR renders a QR code to the terminal.
-func DisplayQR(logger *Logger.Logger, code string) {
+// QRText renders a pairing code as a QR code made of text, or returns the
+// code itself if that fails.
+func QRText(code string) string {
 	q, err := qrcode.New(code, qrcode.Medium)
 	if err != nil {
-		logger.Error("QR generate failed: " + err.Error())
-		fmt.Println(code)
-		return
+		return code
 	}
-	fmt.Println(q.ToSmallString(false))
+	return q.ToSmallString(false)
 }

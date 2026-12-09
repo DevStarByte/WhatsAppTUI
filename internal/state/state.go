@@ -37,8 +37,10 @@ type AppState struct {
 	// HistoryCh receives one signal per processed history sync batch.
 	HistoryCh chan struct{}
 
-	connected atomic.Bool
-	loggedOut atomic.Bool
+	connected   atomic.Bool
+	loggedOut   atomic.Bool
+	loggedOutCh chan struct{} // closed on logout
+	qr          atomic.Value  // string: QR code to scan while pairing, "" otherwise
 
 	readReceipts atomic.Bool // send read receipts (blue ticks) when a chat is opened
 
@@ -56,6 +58,7 @@ func New(client *whatsmeow.Client, store *db.Store, logger *Logger.Logger) *AppS
 		pendingEdits: make(map[pendingKey][]types.MessageVersion),
 		UpdateCh:     make(chan struct{}, 1),
 		HistoryCh:    make(chan struct{}, 8),
+		loggedOutCh:  make(chan struct{}),
 	}
 	s.readReceipts.Store(store.Setting("read_receipts", "on") == "on")
 	return s
@@ -131,8 +134,28 @@ func (s *AppState) SetConnected(c bool) {
 // SetLoggedOut records that WhatsApp ended this device's session (whatsmeow
 // has already deleted it) and refreshes the TUI.
 func (s *AppState) SetLoggedOut() {
-	s.loggedOut.Store(true)
+	if !s.loggedOut.Swap(true) {
+		close(s.loggedOutCh)
+	}
 	s.SetConnected(false)
+}
+
+// LoggedOutCh is closed when the session ends.
+func (s *AppState) LoggedOutCh() <-chan struct{} {
+	return s.loggedOutCh
+}
+
+// SetQR sets the QR code to show for pairing ("" when not pairing) and
+// refreshes the TUI.
+func (s *AppState) SetQR(text string) {
+	s.qr.Store(text)
+	s.Notify()
+}
+
+// QR returns the QR code to show for pairing, or "".
+func (s *AppState) QR() string {
+	qr, _ := s.qr.Load().(string)
+	return qr
 }
 
 // LoggedOut reports whether the session was ended from the phone or by WhatsApp.

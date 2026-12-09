@@ -149,7 +149,7 @@ func cacheImage(s *state.AppState, data, hash []byte) string {
 		s.Logger.Warning("Failed to decode image: " + err.Error())
 		return ""
 	}
-	// Enough pixels for chafa to fill ~100 columns (8px per cell). Images
+	// Enough pixels to fill ~100 columns (8px per cell). Images
 	// cached earlier stay at 320px: re-downloading old media often fails.
 	const maxW = 800
 	if img.Bounds().Dx() > maxW {

@@ -4,12 +4,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store"
@@ -20,8 +20,8 @@ import (
 
 	"DevStarByte/internal/client"
 	"DevStarByte/internal/db"
+	"DevStarByte/internal/ipc"
 	"DevStarByte/internal/state"
-	"DevStarByte/internal/tui"
 )
 
 // Process exit codes.
@@ -29,7 +29,13 @@ const (
 	exitError            = 1
 	exitDBInitError      = 10
 	exitDeviceStoreError = 11
+	// exitLoggedOut: the session ended. A service manager or the next
+	// whatsapp-tui starts the backend again, which then pairs anew.
+	exitLoggedOut = 12
 )
+
+// socketPath is where frontends connect, in the data folder (the working directory).
+const socketPath = "backend.sock"
 
 // version is set at build time: -ldflags "-X main.version=1.0.0".
 var version = "dev"
@@ -41,11 +47,13 @@ func main() {
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	debug := flag.Bool("debug", false, "write debug details, including message text, to the log")
 	flag.Usage = func() {
-		fmt.Fprint(flag.CommandLine.Output(), `WhatsApp in your terminal.
+		fmt.Fprint(flag.CommandLine.Output(), `WhatsApp backend for whatsapp-tui: stays connected, keeps receiving
+messages and shows desktop notifications, also while no TUI is open.
+whatsapp-tui starts it if it is not running; it can also run as a service.
 
-Usage: whatsapp-tui [--debug] [--version] [--help]
+Usage: whatsapp-backend [--debug] [--version] [--help]
 
-On first start a QR code is shown: scan it in WhatsApp under Linked Devices.
+Frontends connect to ./backend.sock and speak JSON lines (see internal/ipc).
 Session, chat history, media and the log (.log) are kept in the current folder.
 
 Options:
@@ -54,7 +62,7 @@ Options:
 	}
 	flag.Parse()
 	if *showVersion {
-		fmt.Println("whatsapp-tui " + version)
+		fmt.Println("whatsapp-backend " + version)
 		return
 	}
 	os.Exit(run(*debug))
@@ -72,6 +80,18 @@ func run(debug bool) int {
 	if fi, err := os.Stat(".log"); err == nil && fi.Size() > maxLogSize {
 		os.Rename(".log", ".log.1")
 	}
+	// Only one backend per data folder: a second one would fight over the session.
+	if c, err := net.Dial("unix", socketPath); err == nil {
+		c.Close()
+		fmt.Fprintln(os.Stderr, "Error: whatsapp-backend is already running in this folder")
+		return exitError
+	}
+	os.Remove(socketPath) // left over from a crash
+	// whatsmeow logs to stdout: into the log file, as there may be no terminal.
+	if f, err := os.OpenFile(".log", os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
+		os.Stdout = f
+		defer f.Close()
+	}
 	level := Logger.INFO
 	if debug {
 		level = Logger.DEBUG
@@ -81,7 +101,7 @@ func run(debug bool) int {
 		fmt.Fprintln(os.Stderr, "Failed to create logger: "+err.Error())
 		return exitError
 	}
-	logger.Info("Starting WhatsApp TUI " + version + "...")
+	logger.Info("Starting WhatsApp backend " + version + "...")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -108,8 +128,6 @@ func run(debug bool) int {
 		return fail(logger, exitDeviceStoreError, "Device store error: "+err.Error())
 	}
 
-	useLatestWAVersion(ctx, logger)
-
 	logger.Info("Creating WhatsApp client...")
 	waClient := whatsmeow.NewClient(deviceStore, waLog.Stdout("Client", "ERROR", true))
 	// Also emit app state events (e.g. pins) for full syncs, not only for
@@ -122,37 +140,60 @@ func run(debug bool) int {
 	appState.LoadPersisted(msgStore.LoadAllMessages())
 	waClient.AddEventHandler(client.NewEventHandler(appState))
 
-	if err := connect(ctx, waClient, logger); err != nil {
-		return fail(logger, exitError, err.Error())
+	srv := ipc.NewServer(appState)
+	go srv.Run()
+	ln, err := net.Listen("unix", socketPath)
+	if err != nil {
+		return fail(logger, exitError, "Listen on "+socketPath+": "+err.Error())
 	}
+	defer ln.Close() // also removes the socket file
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				srv.Serve(conn, conn)
+			}()
+		}
+	}()
+	logger.Info("Listening on " + socketPath)
+
+	failed := make(chan error, 1)
+	go func() {
+		useLatestWAVersion(ctx, logger)
+		if err := connect(ctx, waClient, appState, srv, logger); err != nil {
+			failed <- err
+			return
+		}
+		// Let the connection settle before loading chats.
+		time.Sleep(2 * time.Second)
+		if err := client.LoadChats(appState, ctx); err != nil {
+			logger.Warning("Partial chat load: " + err.Error())
+		}
+		appState.Notify()
+	}()
 	defer func() {
 		waClient.Disconnect()
 		logger.Info("WhatsApp client disconnected")
 	}()
 
-	// Let the connection settle before loading chats.
-	time.Sleep(2 * time.Second)
-	if err := client.LoadChats(appState, ctx); err != nil {
-		logger.Warning("Partial chat load: " + err.Error())
-	}
-
-	logger.Info("Starting TUI...")
-	prog := tea.NewProgram(tui.NewModel(appState), tea.WithAltScreen(), tea.WithMouseCellMotion())
-
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		select {
-		case <-sigCh:
-			prog.Quit()
-		case <-ctx.Done():
-		}
-	}()
-
-	if _, err := prog.Run(); err != nil {
-		return fail(logger, exitError, "TUI error: "+err.Error())
+	select {
+	case err := <-failed:
+		return fail(logger, exitError, err.Error())
+	case <-appState.LoggedOutCh():
+		logger.Warning("Logged out: stopping, the next start pairs again")
+		time.Sleep(time.Second) // lets connected frontends see "logged out"
+		return exitLoggedOut
+	case <-srv.Shutdown():
+		logger.Info("Stop requested by a frontend")
+	case <-sigCh:
 	}
-	logger.Info("WhatsApp TUI shutdown complete")
+	logger.Info("WhatsApp backend shutdown complete")
 	return 0
 }
 
@@ -171,8 +212,9 @@ func useLatestWAVersion(ctx context.Context, logger *Logger.Logger) {
 	store.SetWAVersion(*v)
 }
 
-// connect connects the client, pairing via QR code if not yet registered.
-func connect(ctx context.Context, waClient *whatsmeow.Client, logger *Logger.Logger) error {
+// connect connects the client. Without a session it pairs: once a frontend
+// is connected (it shows the QR code), and again after each timeout.
+func connect(ctx context.Context, waClient *whatsmeow.Client, s *state.AppState, srv *ipc.Server, logger *Logger.Logger) error {
 	if waClient.Store.ID != nil {
 		logger.Info("Existing session found, reconnecting...")
 		if err := waClient.Connect(); err != nil {
@@ -180,38 +222,39 @@ func connect(ctx context.Context, waClient *whatsmeow.Client, logger *Logger.Log
 		}
 		return nil
 	}
-
-	logger.Info("No existing session, starting QR code pairing...")
-	qrCh, err := waClient.GetQRChannel(ctx)
-	if err != nil {
-		return fmt.Errorf("QR channel failed: %w", err)
-	}
-	if err := waClient.Connect(); err != nil {
-		return fmt.Errorf("connect failed: %w", err)
-	}
-	fmt.Print("\nScan the QR code below with WhatsApp on your phone:\n\n")
-	for evt := range qrCh {
-		switch evt.Event {
-		case "code":
-			client.DisplayQR(logger, evt.Code)
-		case "success":
-			logger.Info("QR code login successful")
-			fmt.Println("\n✓ Logged in successfully!")
-			return nil
-		case whatsmeow.QRChannelClientOutdated.Event:
-			waClient.Disconnect()
-			return fmt.Errorf("WhatsApp rejected this client as outdated (405): update go.mau.fi/whatsmeow and rebuild")
-		case whatsmeow.QRChannelTimeout.Event:
-			waClient.Disconnect()
-			return fmt.Errorf("QR login failed: timed out or the connection was closed (check the log in ./.log)")
-		default:
-			// error or an unexpected event: pairing cannot continue.
-			waClient.Disconnect()
-			if evt.Error != nil {
-				return fmt.Errorf("QR login failed: %s: %w", evt.Event, evt.Error)
+	defer s.SetQR("")
+	for {
+		logger.Info("No session: waiting for a frontend to show the QR code...")
+		srv.WaitClient()
+		qrCh, err := waClient.GetQRChannel(ctx)
+		if err != nil {
+			return fmt.Errorf("QR channel failed: %w", err)
+		}
+		if err := waClient.Connect(); err != nil {
+			return fmt.Errorf("connect failed: %w", err)
+		}
+		for evt := range qrCh {
+			switch evt.Event {
+			case "code":
+				s.SetQR(client.QRText(evt.Code))
+			case "success":
+				logger.Info("QR code login successful")
+				return nil
+			case whatsmeow.QRChannelClientOutdated.Event:
+				waClient.Disconnect()
+				return fmt.Errorf("WhatsApp rejected this client as outdated (405): update go.mau.fi/whatsmeow and rebuild")
+			case whatsmeow.QRChannelTimeout.Event:
+				logger.Info("QR code timed out, starting over")
+				waClient.Disconnect()
+				s.SetQR("")
+			default:
+				// error or an unexpected event: pairing cannot continue.
+				waClient.Disconnect()
+				if evt.Error != nil {
+					return fmt.Errorf("QR login failed: %s: %w", evt.Event, evt.Error)
+				}
+				return fmt.Errorf("QR login failed: %s", evt.Event)
 			}
-			return fmt.Errorf("QR login failed: %s", evt.Event)
 		}
 	}
-	return nil
 }
