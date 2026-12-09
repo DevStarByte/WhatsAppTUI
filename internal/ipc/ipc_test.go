@@ -82,10 +82,13 @@ func TestServe(t *testing.T) {
 	in2W.Write([]byte(`{"cmd":"chats"}` + "\n"))
 	second := bufio.NewScanner(out2R)
 	second.Scan() // the chats answer: the second frontend is registered
+	// Read concurrently: pipes are unbuffered and broadcast writes to the frontends one by one.
+	got := make(chan string, 1)
+	go func() { second.Scan(); got <- second.Text() }()
 	s.SetQR("QR")
 	next("update")
-	if !second.Scan() || !strings.Contains(second.Text(), `"update"`) {
-		t.Fatalf("second frontend got %q, want an update", second.Text())
+	if text := <-got; !strings.Contains(text, `"update"`) {
+		t.Fatalf("second frontend got %q, want an update", text)
 	}
 	send(Request{Cmd: "chats"})
 	if e = next("chats"); e.QR != "QR" {
