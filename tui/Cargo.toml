@@ -8,7 +8,8 @@ license = "MIT"
 [dependencies]
 image = "0.25"
 ratatui = "0.30"
-ratatui-image = "11"
+# Without the default chafa-dyn feature: no libchafa needed to build or run
+ratatui-image = { version = "11", default-features = false, features = ["image-defaults", "crossterm"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-width = "0.2"
