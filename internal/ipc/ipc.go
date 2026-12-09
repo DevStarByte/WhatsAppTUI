@@ -24,11 +24,11 @@ import (
 
 // Request is one command from the frontend.
 type Request struct {
-	Cmd     string `json:"cmd"` // chats, messages, mark_read, send, react, send_file, set_read_receipts, shutdown
+	Cmd     string `json:"cmd"` // chats, messages, mark_read, send, react, edit, send_file, set_read_receipts, shutdown
 	Chat    string `json:"chat,omitempty"`
 	Text    string `json:"text,omitempty"`
 	ReplyTo string `json:"reply_to,omitempty"` // message ID (send)
-	Msg     string `json:"msg,omitempty"`      // message ID (react)
+	Msg     string `json:"msg,omitempty"`      // message ID (react, edit)
 	Emoji   string `json:"emoji,omitempty"`
 	Path    string `json:"path,omitempty"`
 	On      bool   `json:"on,omitempty"`
@@ -209,6 +209,13 @@ func handle(s *state.AppState, req Request, emit func(Event)) {
 			return
 		}
 		report("Reacted ✓", func() error { return client.SendReaction(s, jid, *target, req.Emoji) })
+	case "edit":
+		target := find(s, req.Chat, req.Msg)
+		if target == nil {
+			emit(Event{Type: "error", Text: "Error: message not found"})
+			return
+		}
+		report("Edited ✓", func() error { return client.SendEdit(s, jid, *target, req.Text) })
 	case "send_file":
 		report("Sent ✓", func() error { return client.SendFile(s, jid, req.Path) })
 	default:

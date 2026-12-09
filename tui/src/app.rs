@@ -135,6 +135,8 @@ pub struct App {
     /// The message being replied or reacted to.
     pub target: Option<Message>,
     pub reacting: bool,
+    /// The target is one of our messages being edited in the input.
+    pub editing: bool,
 
     pub input: Vec<char>,
     pub cursor: usize,
@@ -175,6 +177,7 @@ impl App {
             sel_id: String::new(),
             target: None,
             reacting: false,
+            editing: false,
             input: vec![],
             cursor: 0,
             sync_count: 0,
@@ -354,6 +357,7 @@ impl App {
         self.sel_id.clear();
         self.target = None;
         self.reacting = false;
+        self.editing = false;
     }
 
     /// Clears the open chat's unread counter; the backend sends read receipts
@@ -561,7 +565,21 @@ impl App {
                 self.msg_scroll = None;
                 self.sel_id.clear();
             }
-            "e" => {
+            "e" => match self.selected_message().cloned() {
+                None => self.flash("Select one of your messages with k/↑ first"),
+                Some(m) if !m.from_me => self.flash("You can only edit your own messages"),
+                Some(m) if m.deleted || !m.image_path.is_empty() => {
+                    self.flash("Only text messages can be edited")
+                }
+                Some(m) => {
+                    self.input = m.content.chars().collect();
+                    self.cursor = self.input.len();
+                    self.target = Some(m);
+                    self.editing = true;
+                    self.focus = Focus::Input;
+                }
+            },
+            "h" => {
                 self.show_edits = !self.show_edits;
                 self.flash(if self.show_edits {
                     "Showing edit history"
@@ -577,10 +595,15 @@ impl App {
         let page = self.layout().msg_rows as isize;
         let cur = self.cursor;
         match name {
-            // Cancel the reply or reaction first.
+            // Cancel the reply, reaction or edit first.
             "esc" if self.target.is_some() => {
+                if self.editing {
+                    self.input.clear();
+                    self.cursor = 0;
+                }
                 self.target = None;
                 self.reacting = false;
+                self.editing = false;
             }
             "esc" => self.focus = Focus::Messages,
             "tab" => self.focus = Focus::ChatList,
@@ -647,8 +670,8 @@ impl App {
         self.cursor += n;
     }
 
-    /// Sends what is in the input: a reaction, a file (/file <path>), or a text
-    /// message, replying to the target if one is set.
+    /// Sends what is in the input: a reaction, an edit, a file (/file <path>),
+    /// or a text message, replying to the target if one is set.
     fn submit(&mut self) {
         let text: String = self.input.iter().collect();
         let trimmed = text.trim().to_string();
@@ -656,11 +679,18 @@ impl App {
         if key.is_empty() || trimmed.is_empty() && !self.reacting {
             return;
         }
-        let (target, reacting) = (self.target.take(), self.reacting);
+        let (target, reacting, editing) = (self.target.take(), self.reacting, self.editing);
         self.input.clear();
         self.cursor = 0;
         self.clear_target();
 
+        if editing {
+            let t = target.unwrap_or_default();
+            if text != t.content {
+                self.request(json!({"cmd": "edit", "chat": key, "msg": t.id, "text": text}));
+            }
+            return;
+        }
         if reacting {
             let id = target.map(|t| t.id).unwrap_or_default();
             self.request(json!({"cmd": "react", "chat": key, "msg": id, "emoji": trimmed}));
@@ -820,6 +850,65 @@ mod tests {
             (a.focus, a.target.as_ref().map(|t| t.id.as_str())),
             (Focus::Input, Some("39"))
         );
+    }
+
+    /// Collects what the app writes to the backend.
+    #[derive(Clone, Default)]
+    struct Sent(std::rc::Rc<RefCell<Vec<u8>>>);
+    impl Write for Sent {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn edit_own_message() {
+        let sent = Sent::default();
+        let mut a = App::new(Box::new(sent.clone()), Picker::halfblocks());
+        (a.width, a.height) = (120, 30);
+        a.backend_event(Event {
+            r#type: "chats".into(),
+            chats: vec![chat("1", "A")],
+            ..Default::default()
+        });
+        let theirs = msg("t");
+        let mine = Message {
+            from_me: true,
+            ..msg("m")
+        };
+        a.backend_event(Event {
+            r#type: "messages".into(),
+            chat: "1".into(),
+            messages: vec![mine, theirs],
+            ..Default::default()
+        });
+
+        press(&mut a, &[KeyCode::Tab, KeyCode::Up, KeyCode::Char('e')]);
+        assert!(!a.editing, "others' messages can't be edited");
+        press(&mut a, &[KeyCode::Up, KeyCode::Char('e')]);
+        assert_eq!(
+            (
+                a.focus,
+                a.editing,
+                a.input.iter().collect::<String>().as_str()
+            ),
+            (Focus::Input, true, "text m")
+        );
+        press(
+            &mut a,
+            &[KeyCode::Backspace, KeyCode::Char('M'), KeyCode::Enter],
+        );
+        let out = String::from_utf8(sent.0.borrow().clone()).unwrap();
+        let last: serde_json::Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+        assert_eq!(
+            last,
+            json!({"cmd": "edit", "chat": "1", "msg": "m", "text": "text M"})
+        );
+        assert!(!a.editing && a.input.is_empty());
     }
 
     #[test]

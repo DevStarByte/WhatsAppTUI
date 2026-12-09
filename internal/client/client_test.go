@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"DevStarByte/internal/state"
+	apptypes "DevStarByte/internal/types"
 )
 
 var testLogger *Logger.Logger
@@ -89,6 +90,29 @@ func TestLiveEditAndRevoke(t *testing.T) {
 	c, ok := s.Chat(key)
 	if !ok || c.Name != "Alice" || c.Unread != 1 {
 		t.Fatalf("unexpected chat entry: %+v", c)
+	}
+}
+
+func TestEncryptedEdit(t *testing.T) {
+	s := state.New(nil, nil, testLogger)
+	orig := decryptSecret
+	defer func() { decryptSecret = orig }()
+	decryptSecret = func(_ *state.AppState, evt *events.Message) (*waE2E.Message, error) {
+		if evt.Info.Chat != chat {
+			t.Errorf("decrypted with chat %s, want the chat as received", evt.Info.Chat)
+		}
+		return &waE2E.Message{Conversation: proto.String("fixed typo")}, nil
+	}
+
+	handleLiveMessage(s, event("A", start, &waE2E.Message{Conversation: proto.String("fixd typo")}))
+	handleLiveMessage(s, event("E", start.Add(time.Minute), &waE2E.Message{SecretEncryptedMessage: &waE2E.SecretEncryptedMessage{
+		TargetMessageKey: &waCommon.MessageKey{ID: proto.String("A")},
+		SecretEncType:    waE2E.SecretEncryptedMessage_MESSAGE_EDIT.Enum(),
+	}}))
+
+	msgs := s.Messages(chat.String())
+	if len(msgs) != 1 || msgs[0].Content != "fixed typo" || len(msgs[0].Edits) != 1 || msgs[0].Edits[0].Content != "fixd typo" {
+		t.Fatalf("encrypted edit not applied: %+v", msgs)
 	}
 }
 
@@ -232,5 +256,19 @@ func TestFirstWebPFrameDecodes(t *testing.T) {
 	}
 	if firstWebPFrame([]byte("not a webp")) != nil {
 		t.Error("non-WebP input gave a frame")
+	}
+}
+
+func TestSendEditRefusesWhatWhatsAppRejects(t *testing.T) {
+	s := state.New(nil, nil, testLogger)
+	for name, m := range map[string]apptypes.Message{
+		"not mine": {ID: "A", Timestamp: time.Now()},
+		"too old":  {ID: "B", FromMe: true, Timestamp: time.Now().Add(-time.Hour)},
+		"image":    {ID: "C", FromMe: true, Timestamp: time.Now(), ImagePath: "x.jpg"},
+		"deleted":  {ID: "D", FromMe: true, Timestamp: time.Now(), Deleted: true},
+	} {
+		if err := SendEdit(s, chat, m, "new"); err == nil {
+			t.Errorf("%s: edit was not refused", name)
+		}
 	}
 }

@@ -412,7 +412,7 @@ impl App {
             meta.push(Span::styled(" · edited", muted()));
             if !self.show_edits {
                 meta.push(Span::styled(
-                    format!(" ({}, e to show)", m.edits.len()),
+                    format!(" ({}, h to show)", m.edits.len()),
                     muted(),
                 ));
             }
@@ -571,11 +571,15 @@ fn input_line(app: &App, total_w: usize) -> Line<'static> {
     let mut hints = key_hints(&["Enter", "send", "Esc", "back", "Tab", "switch"]);
     let mut prefix = vec![];
     if let Some(t) = &app.target {
-        let label = if app.reacting { "React to " } else { "↩ " };
-        hints = if app.reacting {
-            key_hints(&["Enter", "react (empty removes)", "Esc", "cancel"])
-        } else {
-            key_hints(&["Enter", "send", "Esc", "cancel"])
+        let label = match () {
+            _ if app.editing => "✎ Edit ",
+            _ if app.reacting => "React to ",
+            _ => "↩ ",
+        };
+        hints = match () {
+            _ if app.editing => key_hints(&["Enter", "save", "Esc", "cancel"]),
+            _ if app.reacting => key_hints(&["Enter", "react (empty removes)", "Esc", "cancel"]),
+            _ => key_hints(&["Enter", "send", "Esc", "cancel"]),
         };
         prefix.push(Span::styled(
             format!(
@@ -642,8 +646,8 @@ fn status_line(app: &App) -> Line<'static> {
     spans.push(Span::raw("   "));
     spans.extend(key_hints(match app.focus {
         Focus::Messages => &[
-            "j/k", "select", "r", "reply", "+", "react", "e", "edits", "g/G", "top/end", "Esc",
-            "back",
+            "j/k", "select", "r", "reply", "+", "react", "e", "edit", "h", "history", "g/G",
+            "top/end", "Esc", "back",
         ],
         Focus::Settings => &["Space", "toggle", "Esc", "back"],
         Focus::Search => &[

@@ -2,11 +2,13 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -105,6 +107,31 @@ func SendFile(s *state.AppState, jid types.JID, path string) error {
 		local.Content = "[File: " + name + "]"
 	}
 	return send(s, jid, out, local)
+}
+
+// maxEditAge is how long after sending WhatsApp accepts an edit.
+const maxEditAge = 15 * time.Minute
+
+// SendEdit replaces the text of one of our own messages.
+func SendEdit(s *state.AppState, chat types.JID, target apptypes.Message, text string) error {
+	switch {
+	case !target.FromMe:
+		return errors.New("you can only edit your own messages")
+	case target.Deleted:
+		return errors.New("deleted messages can't be edited")
+	case target.ImagePath != "":
+		return errors.New("only text messages can be edited")
+	case time.Since(target.Timestamp) > maxEditAge:
+		return errors.New("messages can only be edited for 15 minutes after sending")
+	}
+	edit := s.Client.BuildEdit(chat, target.ID, &waE2E.Message{Conversation: &text})
+	if _, err := s.Client.SendMessage(context.Background(), chat, edit); err != nil {
+		s.Logger.Error("Failed to edit message in " + chat.String() + ": " + err.Error())
+		return err
+	}
+	s.EditMessage(chat.String(), target.ID, text, time.Now())
+	s.Notify()
+	return nil
 }
 
 // QuoteLine is how a quoted message is shown above a reply: "Sender: text".

@@ -17,7 +17,7 @@ The WhatsApp side is a Go backend built on [whatsmeow](https://github.com/tulir/
 - **Search.** `/` or `Ctrl+F` filters chats by name or number.
 - **Message yourself.** The list always has a chat with your own number, shown as "*Your name* (You)", for notes and links. Search for `you` to find it.
 - **Deleted messages.** Messages the sender deletes stay in the history, shown in red with a `deleted` tag. If the original never arrived, a red "This message was deleted" placeholder is shown instead.
-- **Edited messages.** They show their current text with an `edited` tag. Press `e` in the message panel to show every earlier version above it.
+- **Edited messages.** Edits made on a phone show up live, with an `edited` tag. Press `h` in the message panel to show every earlier version above the current text. To edit one of your own messages, select it and press `e`: change the text and press Enter. WhatsApp allows this for 15 minutes after sending.
 - **Replies and reactions.** In the message panel, `k`/`j` select a message: `r` replies to it, `+` reacts with an emoji (send an empty reaction to remove yours). Replies show the quoted message above them; reactions show under the message they belong to.
 - **Send images and files.** Type `/file <path>` in the input. JPEG and PNG go as images, anything else as a document (up to 100 MB).
 - **Read receipts.** Opening a chat marks its new messages as read on your phone and shows the sender blue ticks. Turn this off under Settings (`s` in the chat list).
@@ -112,12 +112,13 @@ Releases: push a version tag (`git tag v0.1.0 && git push origin v0.1.0`). The r
 | g / G | Jump to top / bottom |
 | PgUp / PgDn | Scroll a page (also Ctrl + U / Ctrl + D in the message panel) |
 | s | Settings: Space toggles read receipts (chat list) |
-| e | Show / hide the edit history of edited messages (message panel) |
+| e | Edit the selected message, if it's yours (message panel) |
+| h | Show / hide the edit history of edited messages (message panel) |
 | Mouse wheel | Scroll messages or move through the chat list |
 | Ctrl + W | Delete the last word (input) |
 | Ctrl + U / Ctrl + K | Delete to the start / end of the line (input) |
 | Ctrl + A / Ctrl + E | Move the cursor to the start / end (input) |
-| Esc | Go back, clear the selection, or cancel a reply or reaction |
+| Esc | Go back, clear the selection, or cancel a reply, reaction or edit |
 | q | Quit |
 
 ## License

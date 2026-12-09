@@ -80,9 +80,10 @@ func NewEventHandler(s *state.AppState) func(interface{}) {
 // handleLiveMessage stores the message and returns it if it is a new incoming
 // one worth a notification.
 func handleLiveMessage(s *state.AppState, evt *events.Message) *apptypes.Message {
+	raw := evt
 	evt = withCanonicalChat(s, evt)
 	chatJID := evt.Info.Chat
-	if applyProtocolMessage(s, evt) {
+	if applySecretEdit(s, raw, chatJID.String()) || applyProtocolMessage(s, evt) {
 		return nil
 	}
 	msg, isNew := storeMessage(s, evt)
@@ -184,6 +185,44 @@ func applyProtocolMessage(s *state.AppState, evt *events.Message) bool {
 		s.Logger.Info("Message " + target + " in " + key + " was edited: " + truncateLog(content, 80))
 		s.EditMessage(key, target, content, evt.Info.Timestamp)
 	}
+	return true
+}
+
+// decryptSecret decrypts a message encrypted with another message's secret;
+// tests replace it.
+var decryptSecret = func(s *state.AppState, evt *events.Message) (*waE2E.Message, error) {
+	if s.Client == nil {
+		return nil, fmt.Errorf("not connected")
+	}
+	return s.Client.DecryptSecretEncryptedMessage(context.Background(), evt)
+}
+
+// applySecretEdit applies an edit sent encrypted with the original message's
+// secret, which is how WhatsApp sends edits now. evt must carry the chat as
+// received, since whatsmeow keeps the secret under it; key is the chat's key
+// in the state. It reports whether evt was secret-encrypted (such messages
+// never show up as a message of their own).
+func applySecretEdit(s *state.AppState, evt *events.Message, key string) bool {
+	enc := unwrapMessage(evt.Message).GetSecretEncryptedMessage()
+	if enc == nil {
+		return false
+	}
+	if enc.GetSecretEncType() != waE2E.SecretEncryptedMessage_MESSAGE_EDIT {
+		return true // poll and event edits are not shown
+	}
+	target := enc.GetTargetMessageKey().GetID()
+	dec, err := decryptSecret(s, evt)
+	if err != nil {
+		s.Logger.Warning("Failed to decrypt edit of message " + target + " in " + key + ": " + err.Error())
+		return true
+	}
+	// The plaintext is the new content, possibly still in an edit protocol message.
+	content := extractMsgContent(dec)
+	if pm := unwrapMessage(dec).GetProtocolMessage(); pm.GetType() == waE2E.ProtocolMessage_MESSAGE_EDIT {
+		content = extractMsgContent(pm.GetEditedMessage())
+	}
+	s.Logger.Info("Message " + target + " in " + key + " was edited (encrypted)")
+	s.EditMessage(key, target, content, evt.Info.Timestamp)
 	return true
 }
 
@@ -393,7 +432,7 @@ func handleHistoryMessage(s *state.AppState, chatJID types.JID, wmi *waWeb.WebMe
 		s.EditMessage(key, evt.Info.ID, extractMsgContent(evt.Message), evt.Info.Timestamp)
 		return nil
 	}
-	if applyProtocolMessage(s, evt) {
+	if applySecretEdit(s, evt, key) || applyProtocolMessage(s, evt) {
 		return nil
 	}
 	msg, _ := storeMessage(s, evt)
