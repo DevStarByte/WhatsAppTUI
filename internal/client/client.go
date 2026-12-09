@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
@@ -21,12 +22,21 @@ import (
 
 // NewEventHandler returns a whatsmeow event handler wired to the given state.
 func NewEventHandler(s *state.AppState) func(interface{}) {
+	// Messages missed while offline are replayed after connecting; they must
+	// not pop up as desktop notifications.
+	var catchingUp atomic.Bool
+	catchingUp.Store(true)
 	return func(rawEvt interface{}) {
 		switch evt := rawEvt.(type) {
 		case *events.Message:
 			s.Logger.Debug("Received message event from " + evt.Info.Chat.String())
-			handleLiveMessage(s, evt)
+			if msg := handleLiveMessage(s, evt); msg != nil && !catchingUp.Load() {
+				notifyDesktop(s, evt.Info.Chat, *msg)
+			}
 			s.Notify()
+		case *events.OfflineSyncCompleted:
+			s.Logger.Info(fmt.Sprintf("Offline sync completed (%d events)", evt.Count))
+			catchingUp.Store(false)
 		case *events.HistorySync:
 			s.Logger.Info(fmt.Sprintf("Received history sync with %d conversations", len(evt.Data.GetConversations())))
 			handleHistorySync(s, evt)
@@ -56,6 +66,7 @@ func NewEventHandler(s *state.AppState) func(interface{}) {
 			s.SetConnected(true)
 		case *events.Disconnected:
 			s.Logger.Warning("Disconnected from WhatsApp")
+			catchingUp.Store(true)
 			s.SetConnected(false)
 		case *events.LoggedOut:
 			s.Logger.Warning("Logged out from WhatsApp, session deleted: " + evt.Reason.String())
@@ -66,16 +77,18 @@ func NewEventHandler(s *state.AppState) func(interface{}) {
 
 // ── Live messages ─────────────────────────────────────────────────────────────
 
-func handleLiveMessage(s *state.AppState, evt *events.Message) {
+// handleLiveMessage stores the message and returns it if it is a new incoming
+// one worth a notification.
+func handleLiveMessage(s *state.AppState, evt *events.Message) *apptypes.Message {
 	evt = withCanonicalChat(s, evt)
 	chatJID := evt.Info.Chat
 	if applyProtocolMessage(s, evt) {
-		return
+		return nil
 	}
 	msg, isNew := storeMessage(s, evt)
 	if msg == nil {
 		s.Logger.Debug("Skipping message without displayable content from " + chatJID.String())
-		return
+		return nil
 	}
 	s.Logger.Debug("New message in " + chatJID.String() + " from " + msg.Sender + ": " + truncateLog(msg.Content, 80))
 
@@ -92,8 +105,9 @@ func handleLiveMessage(s *state.AppState, evt *events.Message) {
 	}
 	s.UpdateChat(update)
 	if isNew && !msg.FromMe {
-		notifyDesktop(s, chatJID, *msg)
+		return msg
 	}
+	return nil
 }
 
 // notifySend is the notifier binary; tests blank it to stay silent.
