@@ -14,14 +14,14 @@ import (
 
 // extractMessage converts a message event into an app message. It returns nil
 // if the message has no displayable content.
-func extractMessage(evt *events.Message) *apptypes.Message {
+func extractMessage(s *state.AppState, evt *events.Message) *apptypes.Message {
 	content := extractMsgContent(evt.Message)
 	if content == "" {
 		return nil
 	}
 	return &apptypes.Message{
 		ID:        evt.Info.ID,
-		Sender:    senderName(evt),
+		Sender:    senderName(s, evt),
 		SenderJID: evt.Info.Sender,
 		Content:   content,
 		Timestamp: evt.Info.Timestamp,
@@ -29,9 +29,12 @@ func extractMessage(evt *events.Message) *apptypes.Message {
 	}
 }
 
-func senderName(evt *events.Message) string {
+func senderName(s *state.AppState, evt *events.Message) string {
 	if evt.Info.IsFromMe {
 		return "You"
+	}
+	if name := s.ContactName(evt.Info.Sender); name != "" {
+		return name
 	}
 	if evt.Info.PushName != "" {
 		return evt.Info.PushName
@@ -140,7 +143,7 @@ func quoteOf(s *state.AppState, evt *events.Message) string {
 func participantName(s *state.AppState, participant string, evt *events.Message) string {
 	jid, err := types.ParseJID(participant)
 	if err != nil || jid.IsEmpty() {
-		return senderName(evt) // 1:1 chats may leave it out
+		return senderName(s, evt) // 1:1 chats may leave it out
 	}
 	if s.Client != nil && s.Client.Store != nil && s.Client.Store.ID != nil &&
 		(jid.User == s.Client.Store.ID.User || jid.User == s.Client.Store.LID.User) {

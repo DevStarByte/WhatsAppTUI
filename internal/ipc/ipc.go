@@ -190,8 +190,7 @@ func handle(s *state.AppState, req Request, emit func(Event)) {
 	case "chats":
 		emit(Event{Type: "chats", Chats: chats(s), Connected: s.Connected(), LoggedOut: s.LoggedOut(), ReadReceipts: s.ReadReceipts(), QR: s.QR()})
 	case "messages":
-		c, _ := s.Chat(req.Chat)
-		emit(Event{Type: "messages", Chat: req.Chat, Messages: messages(s, req.Chat, c.IsGroup)})
+		emit(Event{Type: "messages", Chat: req.Chat, Messages: messages(s, req.Chat)})
 	case "mark_read":
 		client.SendReadReceipts(s, jid, s.MarkRead(req.Chat))
 	case "set_read_receipts":
@@ -250,12 +249,12 @@ func chats(s *state.AppState) []Chat {
 	return out
 }
 
-func messages(s *state.AppState, chat string, group bool) []Message {
+func messages(s *state.AppState, chat string) []Message {
 	msgs := s.Messages(chat)
 	out := make([]Message, len(msgs))
 	for i, m := range msgs {
 		sender := m.Sender
-		if group && !m.FromMe {
+		if !m.FromMe {
 			if name := s.ContactName(m.SenderJID); name != "" {
 				sender = name
 			}

@@ -100,8 +100,9 @@ func handleLiveMessage(s *state.AppState, evt *events.Message) *apptypes.Message
 	if _, known := s.Chat(chatJID.String()); !known {
 		update.Name = initialChatName(s, chatJID, evt)
 	}
-	// In DMs the push name of the other side is a better name than a number.
-	if chatJID.Server != types.GroupServer && !msg.FromMe && evt.Info.PushName != "" && !state.IsNumeric(evt.Info.PushName) {
+	// In DMs the push name of the other side is a better name than a number,
+	// but never replaces the name saved in the address book.
+	if chatJID.Server != types.GroupServer && !msg.FromMe && evt.Info.PushName != "" && !state.IsNumeric(evt.Info.PushName) && s.ContactName(chatJID) == "" {
 		update.Name = evt.Info.PushName
 	}
 	s.UpdateChat(update)
@@ -233,7 +234,7 @@ func revokePlaceholder(s *state.AppState, evt *events.Message, target string) ap
 	key := unwrapMessage(evt.Message).GetProtocolMessage().GetKey()
 	m := apptypes.Message{
 		ID:        target,
-		Sender:    senderName(evt),
+		Sender:    senderName(s, evt),
 		SenderJID: evt.Info.Sender,
 		FromMe:    key.GetFromMe(),
 		Timestamp: evt.Info.Timestamp,
@@ -256,7 +257,7 @@ func revokePlaceholder(s *state.AppState, evt *events.Message, target string) ap
 // storeMessage stores a regular message (and queues its image download). It
 // returns nil if the message has nothing to display.
 func storeMessage(s *state.AppState, evt *events.Message) (*apptypes.Message, bool) {
-	msg := extractMessage(evt)
+	msg := extractMessage(s, evt)
 	if msg == nil {
 		return nil, false
 	}

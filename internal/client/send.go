@@ -38,7 +38,7 @@ func SendMessage(s *state.AppState, jid types.JID, text string, replyTo *apptype
 				QuotedMessage: &waE2E.Message{Conversation: proto.String(replyTo.Content)},
 			},
 		}}
-		quote = QuoteLine(*replyTo)
+		quote = QuoteLine(s, *replyTo)
 	}
 	return send(s, jid, out, apptypes.Message{Content: text, Quote: quote})
 }
@@ -135,10 +135,12 @@ func SendEdit(s *state.AppState, chat types.JID, target apptypes.Message, text s
 }
 
 // QuoteLine is how a quoted message is shown above a reply: "Sender: text".
-func QuoteLine(m apptypes.Message) string {
+func QuoteLine(s *state.AppState, m apptypes.Message) string {
 	name := m.Sender
 	if m.FromMe {
 		name = "You"
+	} else if contact := s.ContactName(m.SenderJID); contact != "" {
+		name = contact
 	}
 	return name + ": " + m.Content
 }
